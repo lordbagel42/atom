@@ -226,3 +226,88 @@ func TestAtomConnectGatewayRelaysNodes(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// A Thread node with no token yet provisions through its gateway with its
+// fleet's provisioning key, then waits in quarantine like any new device.
+func TestAtomConnectGatewayProvisionsNodes(t *testing.T) {
+	app, srv := startLiveTestServer(t)
+	appCtx := app.Context(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	post := func(token, path string, payload map[string]any) map[string]any {
+		t.Helper()
+		body, _ := json.Marshal(payload)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+path, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("POST %s: %d %+v", path, resp.StatusCode, out)
+		}
+		return out
+	}
+	provisionKey := func(team models.Team) string {
+		admin := newToken(t, appCtx, team, models.TokenScopeAdmin)
+		fleet := post(admin, "/api/v1/fleets", map[string]any{"name": "nodes"})["fleet"].(map[string]any)
+		return post(admin, "/api/v1/tokens", map[string]any{"name": "key", "scope": "provision", "fleet_id": fleet["id"]})["plaintext"].(string)
+	}
+
+	team, _ := newTeam(t, appCtx)
+	otherTeam, _ := newTeam(t, appCtx)
+	key := provisionKey(team)
+	otherKey := provisionKey(otherTeam)
+	argon := createDeviceForTest(t, ctx, srv.URL, newToken(t, appCtx, team, models.TokenScopeAdmin), "argon")
+
+	gw, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token="+argon.Token, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gw.CloseNow()
+	readFrameOfType(t, ctx, gw, "connected")
+
+	provision := func(node, key string) map[string]any {
+		t.Helper()
+		_ = wsjson.Write(ctx, gw, map[string]any{"type": "node.provision", "node": node, "token": key, "name": "xenon", "platform": "xenon", "firmware_version": "0.3.0"})
+		for {
+			var f map[string]any
+			if err := wsjson.Read(ctx, gw, &f); err != nil {
+				t.Fatal(err)
+			}
+			if f["node"] == node {
+				return f
+			}
+		}
+	}
+
+	if f := provision("4ebef8911f7c369e", argon.Token); f["message"] != "not a valid provisioning key" {
+		t.Fatalf("a device token provisioned: %+v", f)
+	}
+	if f := provision("4ebef8911f7c369e", otherKey); f["message"] != "provisioning key belongs to another team" {
+		t.Fatalf("another team's key provisioned: %+v", f)
+	}
+	f := provision("4ebef8911f7c369e", key)
+	token, _ := f["token"].(string)
+	if f["type"] != "node.provisioned" || token == "" || f["approval"] != models.ApprovalQuarantined {
+		t.Fatalf("expected a quarantined node with a token, got %+v", f)
+	}
+	if f := provision("aabbccddeeff0011", key); f["message"] != "too many provisioning requests; try again shortly" {
+		t.Fatalf("expected the second request to be throttled, got %+v", f)
+	}
+	device, err := model.Query[models.Device]().WhereEq("hardware_id", "4ebef8911f7c369e").First(appCtx)
+	if err != nil || device.TeamID != team.ID || device.Fleet != "nodes" || device.Platform != "xenon" {
+		t.Fatalf("provisioned device: %+v, %v", device, err)
+	}
+
+	// Its token works once the device is approved, not before.
+	_ = wsjson.Write(ctx, gw, map[string]any{"type": "node.attach", "node": "4ebef8911f7c369e", "token": token})
+	if f := readFrameOfType(t, ctx, gw, "error"); !strings.HasPrefix(f["message"].(string), "device is not approved") {
+		t.Fatalf("a quarantined node attached: %+v", f)
+	}
+}

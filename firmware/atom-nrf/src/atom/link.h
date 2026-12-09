@@ -30,6 +30,10 @@ public:
 	virtual void restart() = 0;
 };
 
+/* This board's hardware id, 16 hex digits: its node id and its hardware_id
+ * when it provisions. */
+std::string hardware_id();
+
 /* Sends a frame to the server; false when no uplink is up. */
 bool send(const std::string &frame);
 

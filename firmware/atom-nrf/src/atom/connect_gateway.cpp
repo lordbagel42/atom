@@ -31,6 +31,7 @@ struct Session {
 	std::string id;     /* set by node.hello */
 	std::string token;  /* lets the same node replace a stale session */
 	bool attached = false;
+	bool provisioning = false; /* a node.provision session, closed once answered */
 	bool closing = false;
 	bool notify = true; /* tell the server when closing */
 	int64_t opened_at = 0;
@@ -101,7 +102,7 @@ void close_session(Session &s, bool tell_server)
 	}
 	/* Also when node.attached has not come back yet: the server attaches
 	 * anyway, and ignores a detach for a node it does not know. */
-	if (tell_server && !s.id.empty() && uplink_ready) {
+	if (tell_server && s.notify && !s.id.empty() && uplink_ready) {
 		atom::link::gateway_send(wrap("node.detach", s.id, nullptr, ""));
 	}
 	if (!s.id.empty()) {
@@ -135,6 +136,27 @@ void on_node_line(Session &s, const std::string &line)
 	}
 	const char *type = doc["type"] | "";
 
+	if (s.id.empty() && strcmp(type, "node.provision") == 0) {
+		const char *id = doc["node"] | "";
+		if (!*id || !uplink_ready || find(id)) {
+			close_session(s, false);
+			return;
+		}
+		/* The server answers with the node id, which routes the reply here. */
+		s.id = id;
+		s.provisioning = true;
+		s.notify = false;
+		LOG_INF("node %s is provisioning", id);
+		JsonDocument out;
+		out["type"] = "node.provision";
+		out["node"] = id;
+		out["token"] = doc["token"];
+		out["name"] = doc["name"];
+		out["platform"] = doc["platform"];
+		out["firmware_version"] = doc["firmware_version"];
+		atom::link::gateway_send(atom::toJson(out));
+		return;
+	}
 	if (s.id.empty()) {
 		const char *id = doc["node"] | "";
 		const char *token = doc["token"] | "";
@@ -161,7 +183,7 @@ void on_node_line(Session &s, const std::string &line)
 		atom::link::gateway_send(wrap("node.attach", s.id, "token", token));
 		return;
 	}
-	if (!s.attached || strncmp(type, "node.", 5) == 0) {
+	if (s.provisioning || !s.attached || strncmp(type, "node.", 5) == 0) {
 		return;
 	}
 	/* Re-serialize rather than splice: deserializeJson() ignores anything
@@ -349,6 +371,13 @@ void gateway_frame(const std::string &text)
 	if (!s) {
 		return;
 	}
+	if (s->provisioning) {
+		/* node.provisioned or the server's refusal: the node reads it and hangs up. */
+		if (strcmp(type, "node.provisioned") == 0 || strcmp(type, "error") == 0) {
+			send_line(*s, text);
+		}
+		return;
+	}
 	if (strcmp(type, "node.attached") == 0) {
 		s->attached = true;
 		JsonDocument connected;
@@ -384,6 +413,11 @@ void gateway_uplink_changed(bool up)
 	 * Until then their frames are dropped, as before node.attached. */
 	for (auto &s : sessions) {
 		if (s.fd < 0 || s.closing || s.id.empty()) {
+			continue;
+		}
+		if (s.provisioning) {
+			/* Its answer went with the old uplink; the node asks again. */
+			s.closing = true;
 			continue;
 		}
 		s.attached = false;

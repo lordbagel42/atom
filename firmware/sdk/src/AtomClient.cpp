@@ -1205,6 +1205,14 @@ void AtomClient::startWebSocketIfReady() {
   startCloudConnectSpan();
 }
 
+#ifdef __ZEPHYR__
+// atom-nrf: POSTs /api/v1/provisions itself (Argon) or through its Thread gateway (Xenon), with the
+// board's hardware id. Returns the HTTP status (201 on success) or -1, and fills token.
+int platformProvision(const std::string& serverUrl, const std::string& key, const std::string& name,
+                      const std::string& platform, const std::string& firmwareVersion,
+                      std::string& token);
+#endif
+
 // Registers this device with its fleet's provisioning key and stores the device token it gets
 // back, like a Particle device coming online in a product. Tried at most every 30 s.
 void AtomClient::provision() {
@@ -1256,13 +1264,19 @@ void AtomClient::provision() {
   const int status = http.POST(String(body.c_str()));
   const String response = status > 0 ? http.getString() : String();
   http.end();
+  const std::string token = status == 201 ? parseProvisionToken(std::string(response.c_str())) : "";
+#elif defined(__ZEPHYR__)
+  const String name = cfg.deviceName.length() > 0 ? cfg.deviceName : options_.defaultDeviceName;
+  std::string token;
+  const int status = platformProvision(serverUrl, std::string(options_.provisioningKey.c_str()),
+                                       std::string(name.c_str()), platform,
+                                       std::string(options_.firmwareVersion.c_str()), token);
+  if (status != 201) token.clear();
 #else
   (void)platform;
   const int status = -1;
-  const String response;
+  const std::string token;
 #endif
-
-  const std::string token = status == 201 ? parseProvisionToken(std::string(response.c_str())) : "";
   if (token.empty()) {
     if (options_.cliStream) {
       options_.cliStream->print(F("[Atom] Provisioning failed: HTTP "));

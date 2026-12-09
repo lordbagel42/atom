@@ -60,6 +60,8 @@ ot state                                      # Thread role
 
 These are the SDK's serial commands, so `atom serial provision` works too. A Xenon only needs `cloud set <any url> <its device token>`; it uses the token through the gateway and ignores the URL.
 
+A sketch built with a fleet's `.provisioningKey()` provisions itself on first connect, as on the ESP32. The Argon posts its nRF52840 device ID to `POST /api/v1/provisions`; a Xenon with no token asks its gateway, which provisions it with the key over the gateway's own connection.
+
 ## Thread network
 
 Boards use the Thread network "atom" on channel 15, but no network key ships in the firmware: each board starts on a random key. The gateway's network becomes the site's network, and every node joins it with that key:

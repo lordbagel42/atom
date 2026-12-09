@@ -15,6 +15,7 @@
 #include <zephyr/random/random.h>
 #include <zephyr/sys/byteorder.h>
 
+#include "AtomProtocol.h"
 #include "link.h"
 #include "ca_certs.h"
 
@@ -156,6 +157,49 @@ int open_tcp(const atom::ParsedServerURL &url)
 	return sock;
 }
 
+/* One HTTP/1.1 request on its own connection, for provisioning before the
+ * board has a token (so before the WebSocket, and its TLS session, exist).
+ * Returns the status, or -1, and the body. */
+int http_post(const atom::ParsedServerURL &url, const std::string &path, const std::string &auth,
+	      const std::string &body, std::string &response)
+{
+	int sock = open_tcp(url);
+	if (sock < 0) {
+		return -1;
+	}
+	struct zsock_timeval timeout = {.tv_sec = 15};
+	zsock_setsockopt(sock, ZSOCK_SOL_SOCKET, ZSOCK_SO_RCVTIMEO, &timeout, sizeof(timeout));
+	zsock_setsockopt(sock, ZSOCK_SOL_SOCKET, ZSOCK_SO_SNDTIMEO, &timeout, sizeof(timeout));
+	const std::string request = "POST " + path + " HTTP/1.1\r\nHost: " + url.host +
+				    "\r\nAuthorization: Bearer " + auth +
+				    "\r\nContent-Type: application/json\r\nAccept: application/json"
+				    "\r\nContent-Length: " + std::to_string(body.size()) +
+				    "\r\nConnection: close\r\n\r\n" + body;
+	bool sent = true;
+	for (size_t off = 0; sent && off < request.size();) {
+		ssize_t n = zsock_send(sock, request.data() + off, request.size() - off, 0);
+		sent = n > 0;
+		off += sent ? n : 0;
+	}
+	std::string raw;
+	char buf[256];
+	while (sent && raw.size() < 8192) {
+		ssize_t n = zsock_recv(sock, buf, sizeof(buf), 0);
+		if (n <= 0) {
+			break;
+		}
+		raw.append(buf, n);
+	}
+	zsock_close(sock);
+	int status = -1;
+	if (raw.rfind("HTTP/1.", 0) == 0 && raw.size() > 12) {
+		status = atoi(raw.c_str() + 9);
+	}
+	const size_t start = raw.find("\r\n\r\n");
+	response = start == std::string::npos ? std::string() : raw.substr(start + 4);
+	return status;
+}
+
 /* One connection, start to finish. Returns when it drops. */
 void run_once(const atom::ParsedServerURL &url)
 {
@@ -293,3 +337,24 @@ K_THREAD_DEFINE(atom_ws_thread, 5120, ws_thread, nullptr, nullptr, nullptr, K_PR
 		1000);
 
 } // namespace
+
+namespace atom {
+
+int platformProvision(const std::string &serverUrl, const std::string &key, const std::string &name,
+		      const std::string &platform, const std::string &firmwareVersion,
+		      std::string &token)
+{
+	const ParsedServerURL url = parseServerUrl(serverUrl, "");
+	if (!url.valid) {
+		return -1;
+	}
+	std::string response;
+	const int status = http_post(url, "/api/v1/provisions", key,
+				     buildProvisionBody(link::hardware_id(), name, platform,
+							firmwareVersion),
+				     response);
+	token = parseProvisionToken(response);
+	return status;
+}
+
+} // namespace atom

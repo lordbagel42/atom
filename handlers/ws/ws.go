@@ -90,9 +90,10 @@ type clientFrame struct {
 	Background string          `json:"background,omitempty"`
 
 	// Atom Connect: a gateway relays devices that have no network of their own.
-	Node  string          `json:"node,omitempty"`
-	Token string          `json:"token,omitempty"`
-	Frame json.RawMessage `json:"frame,omitempty"`
+	Node     string          `json:"node,omitempty"`
+	Token    string          `json:"token,omitempty"`
+	Frame    json.RawMessage `json:"frame,omitempty"`
+	Platform string          `json:"platform,omitempty"`
 }
 
 // deviceKeepalive is how often devices should send a ping frame, told to each
@@ -239,7 +240,7 @@ func serveWS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		switch frame.Type {
-		case "node.attach", "node.detach", "node.frame":
+		case "node.attach", "node.detach", "node.frame", "node.provision":
 			gw.handle(connCtx, appCtx, bus, frame, c.send, write)
 		default:
 			traceFrame(appCtx, sub, device, frame, func(ctx context.Context) {
@@ -380,8 +381,9 @@ type gateway struct {
 	caller    middleware.Caller
 	closeConn context.CancelFunc
 
-	mu    sync.Mutex
-	nodes map[string]*node
+	mu            sync.Mutex
+	nodes         map[string]*node
+	lastProvision time.Time
 }
 
 type node struct {
@@ -419,6 +421,9 @@ func (g *gateway) handle(connCtx, appCtx context.Context, bus *eventbus.Hub, fra
 	case "node.detach":
 		g.detach(appCtx, bus, frame.Node, nil)
 
+	case "node.provision":
+		g.provision(connCtx, frame, send)
+
 	case "node.frame":
 		g.mu.Lock()
 		n, ok := g.nodes[frame.Node]
@@ -446,6 +451,63 @@ func (g *gateway) handle(connCtx, appCtx context.Context, bus *eventbus.Hub, fra
 			n.conn.handle(ctx, inner)
 		})
 	}
+}
+
+// provision registers a node that has no token yet with its fleet's
+// provisioning key, as POST /api/v1/provisions does for a device with its own
+// network. The node's id is its hardware id.
+func (g *gateway) provision(ctx context.Context, frame clientFrame, send func(any)) {
+	id := frame.Node
+	caller, err := middleware.TokenCaller(ctx, frame.Token)
+	if err != nil || caller.Token.Scope != models.TokenScopeProvision || caller.Token.FleetID == nil {
+		send(nodeError(id, "not a valid provisioning key"))
+		return
+	}
+	// The node attaches through this gateway, which only relays its own team's devices.
+	if caller.Team.ID != g.caller.Team.ID {
+		send(nodeError(id, "provisioning key belongs to another team"))
+		return
+	}
+	g.mu.Lock()
+	tooSoon := time.Since(g.lastProvision) < 2*time.Second
+	if !tooSoon {
+		g.lastProvision = time.Now()
+	}
+	g.mu.Unlock()
+	if tooSoon {
+		send(nodeError(id, "too many provisioning requests; try again shortly"))
+		return
+	}
+	if len(id) > 64 || len(frame.Name) > 120 || len(frame.Platform) > 80 || len(frame.FirmwareVersion) > 64 {
+		send(nodeError(id, "provisioning fields are too long"))
+		return
+	}
+	fleet, err := model.Query[models.Fleet]().WhereEq("team_id", caller.Team.ID).Find(ctx, *caller.Token.FleetID)
+	if err != nil {
+		send(nodeError(id, "fleet not found"))
+		return
+	}
+	device, token, err := actions.ProvisionDevice(ctx, fleet, actions.ProvisionInput{
+		HardwareID:      id,
+		Name:            frame.Name,
+		Platform:        frame.Platform,
+		FirmwareVersion: frame.FirmwareVersion,
+	})
+	if errors.Is(err, actions.ErrDeviceDenied) || errors.Is(err, actions.ErrDeviceOtherFleet) {
+		send(nodeError(id, err.Error()))
+		return
+	}
+	if err != nil {
+		send(nodeError(id, "provisioning failed"))
+		return
+	}
+	send(map[string]any{
+		"type":      "node.provisioned",
+		"node":      id,
+		"token":     token,
+		"device_id": device.ID,
+		"approval":  device.Approval,
+	})
 }
 
 func (g *gateway) attach(connCtx, appCtx context.Context, bus *eventbus.Hub, frame clientFrame, send func(any), write func(any) bool) {

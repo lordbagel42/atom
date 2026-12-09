@@ -4,6 +4,7 @@
 #include <deque>
 #include <string>
 
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
@@ -161,6 +162,17 @@ void uplink_frame(const std::string &text)
 	}
 	Locked l;
 	queue(WStype_TEXT, text);
+}
+
+std::string hardware_id()
+{
+	uint8_t id[8] = {0};
+	const ssize_t len = hwinfo_get_device_id(id, sizeof(id));
+	char hex[17] = {0};
+	for (int i = 0; i < len && i < 8; i++) {
+		snprintk(hex + 2 * i, 3, "%02x", id[i]);
+	}
+	return hex;
 }
 
 bool gateway_send(const std::string &frame)

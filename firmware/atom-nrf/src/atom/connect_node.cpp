@@ -91,16 +91,16 @@ bool discover(struct net_sockaddr_in6 &gw)
 	return found;
 }
 
-void run_once(const std::string &token)
+/* Opens a session to a gateway on the mesh; -1 when none answers. */
+int open_gateway()
 {
 	struct net_sockaddr_in6 gw;
 	if (!discover(gw)) {
 		LOG_INF("no gateway answered discovery");
-		return;
+		return -1;
 	}
 	char addr[NET_IPV6_ADDR_LEN];
 	zsock_inet_ntop(NET_AF_INET6, &gw.sin6_addr, addr, sizeof(addr));
-
 	int fd = zsock_socket(NET_AF_INET6, NET_SOCK_STREAM, NET_IPPROTO_TCP);
 	gw.sin6_port = net_htons(ATOM_CONNECT_PORT);
 	if (fd < 0 || zsock_connect(fd, (struct net_sockaddr *)&gw, sizeof(gw)) < 0) {
@@ -108,9 +108,18 @@ void run_once(const std::string &token)
 		if (fd >= 0) {
 			zsock_close(fd);
 		}
-		return;
+		return -1;
 	}
 	LOG_INF("connected to gateway %s", addr);
+	return fd;
+}
+
+void run_once(const std::string &token)
+{
+	int fd = open_gateway();
+	if (fd < 0) {
+		return;
+	}
 
 	k_mutex_lock(&uplink.tx_lock, K_FOREVER);
 	uplink.fd = fd;
@@ -190,20 +199,14 @@ void run_once(const std::string &token)
 	uplink.fd = -1;
 	k_mutex_unlock(&uplink.tx_lock);
 	zsock_close(fd);
-	LOG_INF("left gateway %s", addr);
+	LOG_INF("left gateway");
 }
 
 void node_thread(void *, void *, void *)
 {
 	k_mutex_init(&uplink.tx_lock);
 
-	uint8_t id[8] = {0};
-	ssize_t len = hwinfo_get_device_id(id, sizeof(id));
-	char hex[17] = {0};
-	for (int i = 0; i < len && i < 8; i++) {
-		snprintk(hex + 2 * i, 3, "%02x", id[i]);
-	}
-	node_id = hex;
+	node_id = atom::link::hardware_id();
 
 	uint32_t backoff = 2;
 	for (;;) {
@@ -232,3 +235,62 @@ K_THREAD_DEFINE(atom_node_thread, 4096, node_thread, nullptr, nullptr, nullptr,
 		K_PRIO_PREEMPT(10), 0, 3000);
 
 } // namespace
+
+namespace atom {
+
+/* A node has no route to the server: the gateway relays node.provision over
+ * its own connection, and the answer comes back on this session. */
+int platformProvision(const std::string &, const std::string &key, const std::string &name,
+		      const std::string &platform, const std::string &firmwareVersion,
+		      std::string &token)
+{
+	int fd = open_gateway();
+	if (fd < 0) {
+		return -1;
+	}
+	JsonDocument req;
+	req["type"] = "node.provision";
+	req["node"] = link::hardware_id();
+	req["token"] = key;
+	req["name"] = name;
+	req["platform"] = platform;
+	req["firmware_version"] = firmwareVersion;
+	const std::string line = toJson(req) + "\n";
+	int status = -1;
+	if (zsock_send(fd, line.data(), line.size(), 0) == (ssize_t)line.size()) {
+		std::string rx;
+		char buf[256];
+		const int64_t deadline = k_uptime_get() + 15000;
+		while (status < 0 && k_uptime_get() < deadline) {
+			struct zsock_pollfd pfd = {fd, ZSOCK_POLLIN, 0};
+			if (zsock_poll(&pfd, 1, 1000) <= 0) {
+				continue;
+			}
+			ssize_t n = zsock_recv(fd, buf, sizeof(buf), 0);
+			if (n <= 0) {
+				break;
+			}
+			rx.append(buf, n);
+			const size_t nl = rx.find('\n');
+			if (nl == std::string::npos) {
+				continue;
+			}
+			JsonDocument doc;
+			if (parseJson(doc, rx.substr(0, nl).c_str()) != DeserializationError::Ok) {
+				break;
+			}
+			const char *type = doc["type"] | "";
+			if (strcmp(type, "node.provisioned") == 0) {
+				token = doc["token"] | "";
+				status = 201;
+			} else {
+				LOG_WRN("provisioning refused: %s", (const char *)(doc["message"] | ""));
+				status = 403;
+			}
+		}
+	}
+	zsock_close(fd);
+	return status;
+}
+
+} // namespace atom
