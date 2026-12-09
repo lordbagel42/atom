@@ -2,8 +2,10 @@ package feature_test
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
@@ -175,4 +177,41 @@ func TestMCPToolsActOnTheCallersTeamThroughTheAPI(t *testing.T) {
 	if deleted.Result.IsError {
 		t.Fatalf("delete_device failed: %+v", deleted.Result.Content)
 	}
+}
+
+func TestMCPReportBugSendsTheReportWithItsReporter(t *testing.T) {
+	got := make(chan map[string]any, 1)
+	inbox := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var report map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&report)
+		report["idempotency_key"] = r.Header.Get("Idempotency-Key")
+		got <- report
+	}))
+	defer inbox.Close()
+	client := tests.New(t, laraveltest.Env(map[string]string{"BUG_REPORT_WEBHOOK_URL": inbox.URL}))
+	team, _ := newTeam(t, client.Context())
+	token := newToken(t, client.Context(), team, models.TokenScopeFleet)
+
+	sent := mcpCall(t, client, token, "report_bug", map[string]any{"kind": "feature", "title": "Dark charts", "details": "Charts are too bright."})
+	if sent.Result.IsError {
+		t.Fatalf("report_bug failed: %+v", sent.Result.Content)
+	}
+	report := <-got
+	reporter := report["reporter"].(map[string]any)
+	id := sent.Result.StructuredContent["report"].(map[string]any)["id"]
+	if report["kind"] != "feature" || report["title"] != "Dark charts" || reporter["team"] != team.Name || report["id"] != id || report["idempotency_key"] != id {
+		t.Fatalf("unexpected report %v for reply id %v", report, id)
+	}
+
+	if bad := mcpCall(t, client, token, "report_bug", map[string]any{"kind": "rant", "title": "x", "details": "y"}); !bad.Result.IsError {
+		t.Fatal("expected an unknown kind to be refused")
+	}
+}
+
+func TestBugReportsNeedAnInbox(t *testing.T) {
+	client := tests.New(t)
+	team, _ := newTeam(t, client.Context())
+	token := newToken(t, client.Context(), team, models.TokenScopeFleet)
+
+	client.WithToken(token).PostJSON("/api/v1/bug-reports", map[string]any{"title": "x", "details": "y"}).AssertStatus(http.StatusServiceUnavailable)
 }

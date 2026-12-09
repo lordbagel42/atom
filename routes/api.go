@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/bugreports"
 	"app/handlers/clilogins"
 	"app/handlers/clilogintokens"
 	"app/handlers/connectorgrants"
@@ -152,6 +153,8 @@ func API(route *routing.Router, cfg *config.Config) {
 		read.Get("/dashboard-catalog", dashboardcatalog.Show)
 		read.Get("/dashboards", dashboards.Index)
 		read.Get("/dashboards/{dashboard}", dashboards.Show)
+		read.Post("/bug-reports", bugreports.Store).
+			Middleware(laravelmiddleware.ThrottlePerMinute(10).WithBucket("bug-reports"))
 
 		control := group(middleware.Operate, models.PermissionDevicesControl)
 		control.Put("/devices/{device}/variables/{key}", devicevariables.Update)

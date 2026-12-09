@@ -880,6 +880,16 @@ var tools = []tool{
 		Params:      []param{{Name: "webhook", Type: "integer", Description: "The webhook's numeric ID, from list_webhooks.", Required: true}, {Name: "limit", Type: "integer", Description: "How many, up to 200. Defaults to 50."}},
 	},
 	{
+		Name: "report_bug", Title: "Report a bug or request a feature", Ability: middleware.Operate, Permission: models.PermissionDevicesRead,
+		Method: http.MethodPost, Path: "/bug-reports",
+		Description: "Send a bug report or feature request about Atom (the console, API, MCP tools, firmware SDK, or devices) to Atom's maintainer, who reads every one. Use it when something in Atom is broken, confusing, or missing, and the user agrees to send it. Write what happened, what was expected, and how to reproduce it, with device IDs, tool names, and exact errors; never include secrets or tokens.",
+		Params: []param{
+			{Name: "kind", Type: "string", Description: "bug for something broken, feature for something missing. Defaults to bug.", Enum: []any{"bug", "feature"}},
+			{Name: "title", Type: "string", Description: "One line summary, up to 200 characters.", Required: true},
+			{Name: "details", Type: "string", Description: "What happened, what you expected, steps to reproduce, and any IDs or error text. Up to 20000 characters.", Required: true},
+		},
+	},
+	{
 		Name: "call_api", Title: "Call the Atom API", Ability: middleware.Connect, Destructive: true,
 		Description: "Call any route of the Atom REST API (under /api/v1) as yourself, for anything the other tools do not cover.",
 		Params: []param{

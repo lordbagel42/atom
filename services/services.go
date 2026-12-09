@@ -34,6 +34,9 @@ type Services struct {
 	Egress *http.Client
 	// EgressAllowsPrivate also lets connectors use plain http.
 	EgressAllowsPrivate bool
+
+	// BugReportURL is the Amp plugin webhook that drops reports into raygen's triage thread.
+	BugReportURL string
 }
 
 func New(env *config.Env, app *laravel.App) Services {
@@ -42,6 +45,7 @@ func New(env *config.Env, app *laravel.App) Services {
 	return Services{
 		Egress:              newEgressClient(allowPrivate),
 		EgressAllowsPrivate: allowPrivate,
+		BugReportURL:        env.String("BUG_REPORT_WEBHOOK_URL", ""),
 		App:                 app,
 		Bus:                 eventbus.New(),
 		Telemetry:           telemetry.NewExporter(config.FromEnv(env).Tracing),
