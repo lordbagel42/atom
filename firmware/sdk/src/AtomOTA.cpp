@@ -448,10 +448,23 @@ AtomOTA::Result AtomOTA::performUpdate(
 // The bootloader's app rollback, when built in, leaves a new image in ESP_OTA_IMG_PENDING_VERIFY.
 // The Arduino core accepts it at startup unless this returns true; the SDK accepts it in
 // confirmImage() once Atom answers, and the bootloader rolls back an image that restarts first.
+namespace {
+void startConfirmGuard();
+volatile uint32_t confirmDeadlineMs = (5UL * 60UL + 30UL) * 1000UL;
+volatile bool confirmed = false;
+}  // namespace
+
+// The core calls this before setup(), which also makes it the place to start the confirm guard.
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
 extern "C" bool verifyRollbackLater() {
+  startConfirmGuard();
   return true;
 }
+#else
+namespace {
+// Without rollback the core never calls verifyRollbackLater(), so start the guard before setup().
+__attribute__((constructor)) void startConfirmGuardAtBoot() { startConfirmGuard(); }
+}  // namespace
 #endif
 
 namespace {
@@ -860,12 +873,54 @@ BootCheck AtomOTA::checkBoot(uint8_t maxUnconfirmedBoots) {
 }
 
 void AtomOTA::confirmImage() {
+  confirmed = true;
   Preferences prefs;
   if (prefs.begin(kOtaNamespace, false)) {
     forgetUnconfirmed(prefs);
     prefs.end();
   }
   if (runningPendingVerify()) esp_ota_mark_app_valid_cancel_rollback();
+}
+
+namespace {
+
+// An image that never reaches Atom and never restarts would stay forever, since the bootloader only
+// rolls back on a reset. This task, above loopTask's priority, falls back for it.
+void confirmGuard(void*) {
+  // NVS is not up until initArduino() finishes.
+  vTaskDelay(pdMS_TO_TICKS(2000));
+  bool unconfirmed = false;
+  {
+    Preferences prefs;
+    if (prefs.begin(kOtaNamespace, true)) {
+      unconfirmed = prefs.isKey(kKeyUnconfirmedDeployment) &&
+                    std::string(prefs.getString(kKeyUnconfirmedPartition, "").c_str()) ==
+                        runningLabel();
+      prefs.end();
+    }
+  }
+  while (unconfirmed && !confirmed) {
+    const uint32_t deadline = confirmDeadlineMs;
+    if (millis() >= deadline) {
+      const std::string reason =
+          "did not reach Atom within " + std::to_string(deadline / 1000) + " s of boot";
+      log_e("[Atom][OTA] %s; falling back to the previous firmware", reason.c_str());
+      if (AtomOTA::fallBack(reason)) esp_restart();
+      break;
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+  vTaskDelete(nullptr);
+}
+
+void startConfirmGuard() {
+  xTaskCreate(confirmGuard, "atom_ota_guard", 4096, nullptr, 2, nullptr);
+}
+
+}  // namespace
+
+void AtomOTA::setConfirmDeadline(uint32_t msSinceBoot) {
+  confirmDeadlineMs = msSinceBoot;
 }
 
 bool AtomOTA::fallBack(const std::string& reason) {
@@ -963,6 +1018,7 @@ BootCheck AtomOTA::checkBoot(uint8_t) {
   return BootCheck();
 }
 void AtomOTA::confirmImage() {}
+void AtomOTA::setConfirmDeadline(uint32_t) {}
 bool AtomOTA::fallBack(const std::string&) {
   return false;
 }

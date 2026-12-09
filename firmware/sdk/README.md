@@ -496,6 +496,8 @@ When the bootloader has app rollback (the Arduino-ESP32 core the examples build 
 
 On the Argon and Xenon the fallback queues the saved copy of the previous image with the bootloader, which copies it back. Atom's board code also counts boots before the sketch runs, so an image that crashes before `begin()` falls back after 6 boots; this also caps `otaMaxUnconfirmedBoots` at 6 on these boards.
 
+An image that keeps running but never calls `begin()`, or hangs before it reaches Atom, falls back too. On the ESP32, Argon and Xenon a guard thread starts at boot for an unconfirmed image and switches back if it is still unconfirmed 330 seconds after boot. `begin()` moves that deadline to `otaConfirmTimeoutMs` plus 30 seconds. A sketch that sleeps for minutes before it connects needs a longer `otaConfirmTimeoutMs`.
+
 An offer of a deployment this device already rolled back is refused, without downloading, with `failed` and `rolled back: this deployment already rolled back on this device`.
 
 NVS keys, in the `atom_ota` namespace: `st_dep`, `st_ver`, `st_sha`, `st_part`, `st_size`, `st_force` (the staged update); `uc_dep`, `uc_part`, `uc_prev`, `uc_boots` (the unconfirmed image, the one to go back to, and its boot count); `rb_dep`, `rb_err` (the rollback report to send) and `rb_last` (the last deployment rolled back).

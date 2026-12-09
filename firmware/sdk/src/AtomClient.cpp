@@ -1848,6 +1848,9 @@ void AtomClient::stepOtaDownload() {
 void AtomClient::checkUpdatesAtBoot() {
   const BootCheck boot = AtomOTA::checkBoot(options_.otaMaxUnconfirmedBoots);
   imageUnconfirmed_ = boot.unconfirmed;
+  // loop() falls back at otaConfirmTimeoutMs; the system guard covers a sketch that stops calling it.
+  const uint32_t timeout = options_.otaConfirmTimeoutMs;
+  AtomOTA::setConfirmDeadline(timeout > UINT32_MAX - 30000 ? UINT32_MAX : timeout + 30000);
   if (boot.fallBack) {
     fallBackToPreviousImage(boot.reason);
   }

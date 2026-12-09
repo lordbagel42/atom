@@ -69,6 +69,10 @@ constexpr int kProgressStepPct = 10;
 /* An image that keeps restarting before the sketch calls begin() never
  * reaches checkBoot(); fall back from board init after this many boots. */
 constexpr uint8_t kEarlyMaxBoots = 6;
+/* An unconfirmed image that keeps running but never reaches Atom (stuck in
+ * setup(), never calls begin() or loop()) falls back once this passes. The
+ * SDK moves it to its otaConfirmTimeoutMs at begin(). */
+constexpr uint32_t kDefaultConfirmDeadlineMs = 5 * 60 * 1000 + 30 * 1000;
 
 const struct device *const ext = DEVICE_DT_GET(DT_NODELABEL(mx25l32));
 
@@ -725,6 +729,40 @@ void AtomOTA::confirmImage()
 	}
 }
 
+namespace {
+atomic_t confirm_deadline_ms = ATOMIC_INIT(kDefaultConfirmDeadlineMs);
+
+/* Above the sketch's main thread (priority 14), so a sketch spinning in
+ * setup() cannot starve it. Started only for an unconfirmed image. */
+void confirm_guard(void *, void *, void *)
+{
+	while (unconfirmed) {
+		k_sleep(K_SECONDS(1));
+		const uint32_t deadline = atomic_get(&confirm_deadline_ms);
+		if (!unconfirmed || k_uptime_get() < deadline) {
+			continue;
+		}
+		const std::string reason = "did not reach Atom within " +
+					   std::to_string(deadline / 1000) + " s of boot";
+		LOG_ERR("%s; falling back to the previous firmware", reason.c_str());
+		if (fall_back(reason)) {
+			sys_reboot(SYS_REBOOT_COLD);
+		}
+		LOG_ERR("no previous firmware to fall back to; keeping this one");
+		forget_unconfirmed();
+		unconfirmed = false;
+	}
+}
+
+K_THREAD_DEFINE(atom_ota_guard, 3072, confirm_guard, nullptr, nullptr, nullptr,
+		K_PRIO_PREEMPT(5), 0, SYS_FOREVER_MS);
+} // namespace
+
+void AtomOTA::setConfirmDeadline(uint32_t msSinceBoot)
+{
+	atomic_set(&confirm_deadline_ms, msSinceBoot);
+}
+
 bool AtomOTA::fallBack(const std::string &reason)
 {
 	return fall_back(reason);
@@ -781,6 +819,7 @@ extern "C" void atom_ota_boot(void)
 		unconfirmed_boots = boots;
 		LOG_INF("new firmware from deployment %lld, boot %u until it reaches Atom",
 			(long long)deployment, boots);
+		k_thread_start(atom_ota_guard);
 		if (boots > kEarlyMaxBoots &&
 		    fall_back("restarted " + std::to_string(kEarlyMaxBoots) +
 			      " times before it reached Atom")) {

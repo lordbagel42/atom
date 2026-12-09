@@ -151,6 +151,10 @@ class AtomOTA {
   // Confirm or fall back. checkBoot() counts boots of an unconfirmed image.
   static BootCheck checkBoot(uint8_t maxUnconfirmedBoots);
   static void confirmImage();
+  // A system thread falls back from an unconfirmed image once uptime passes this, even when the
+  // sketch is stuck before begin() or never calls loop(). It starts before setup() with a 5.5 min
+  // default; begin() moves it. Nothing on platforms without staged updates.
+  static void setConfirmDeadline(uint32_t msSinceBoot);
   // Persists "rolled back: <reason>" and points the boot partition at the previous image (or
   // reboots through the bootloader's rollback). The caller restarts when it returns true.
   static bool fallBack(const std::string& reason);
