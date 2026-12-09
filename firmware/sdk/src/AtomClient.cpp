@@ -2515,6 +2515,46 @@ SystemSleepResult AtomClient::sleep(const SystemSleepConfiguration& config) {
   if (options_.cliStream) options_.cliStream->flush();
   ESP.deepSleep(static_cast<uint64_t>(durationMs) * 1000ULL);
   return SystemSleepResult(SystemSleepWakeupReason::UNKNOWN, -1, particle::SYSTEM_ERROR_NONE);
+#elif defined(__ZEPHYR__)
+  pin_size_t pins[SystemSleepConfiguration::kMaxGpios];
+  int modes[SystemSleepConfiguration::kMaxGpios];
+  for (uint8_t i = 0; i < config.gpioCount(); ++i) {
+    const int pin = config.gpioPin(i);
+    if (pin < 0 || pin >= NUM_DIGITAL_PINS) {
+      return SystemSleepResult(
+          SystemSleepWakeupReason::UNKNOWN, -1, particle::SYSTEM_ERROR_INVALID_ARGUMENT);
+    }
+    pins[i] = static_cast<pin_size_t>(pin);
+    modes[i] = config.gpioMode(i);
+  }
+
+  closeCloud("sleep", sleepSeconds, disconnectOptions_.timeout());
+  if (options_.cliStream) options_.cliStream->flush();
+  // The goodbye still has to cross the mesh or the Argon's ESP32 before the radios go off.
+  delay(250);
+
+  // System OFF keeps no timer running, so a timed hibernate sleeps with the radios off and then
+  // resets, which is what waking from it looks like on the ESP32.
+  if (deep && durationMs == 0) {
+    atomHibernate(pins, modes, config.gpioCount());
+    return SystemSleepResult(
+        SystemSleepWakeupReason::UNKNOWN, -1, particle::SYSTEM_ERROR_INVALID_ARGUMENT);
+  }
+  int wakePin = -1;
+  const int woke = atomSleep(durationMs, pins, modes, config.gpioCount(), &wakePin);
+  if (woke < 0) {
+    return SystemSleepResult(
+        SystemSleepWakeupReason::UNKNOWN, -1, particle::SYSTEM_ERROR_INVALID_ARGUMENT);
+  }
+  if (deep) {
+    retainForNextBoot(particle::RESET_REASON_POWER_MANAGEMENT, 0, false);
+    sys_reboot(SYS_REBOOT_COLD);
+  }
+  // The radios and the cloud reconnect from loop().
+  if (woke) {
+    return SystemSleepResult(SystemSleepWakeupReason::BY_GPIO, wakePin, particle::SYSTEM_ERROR_NONE);
+  }
+  return SystemSleepResult(SystemSleepWakeupReason::BY_RTC, -1, particle::SYSTEM_ERROR_NONE);
 #else
   (void)sleepSeconds;
   (void)deep;

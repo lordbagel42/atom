@@ -74,6 +74,7 @@ static struct {
 	void *at_cb_ctx;
 
 	enum esp32_ncp_state state;
+	atomic_t suspended; /* System.sleep() turned the ESP32 off */
 	bool wifi_connected;
 	char ssid[WIFI_SSID_MAX_LEN + 1];
 
@@ -492,6 +493,15 @@ static void power_off(void)
 	gpio_pin_set_raw(esp_en.port, esp_en.pin, 0);
 }
 
+static void drop_wifi(void)
+{
+	if (ncp.wifi_connected && ncp.iface) {
+		ncp.wifi_connected = false;
+		net_if_dormant_on(ncp.iface);
+		wifi_mgmt_raise_disconnect_result_event(ncp.iface, 0);
+	}
+}
+
 static void supervisor(void *, void *, void *)
 {
 	k_mutex_init(&ncp.mux_lock);
@@ -509,6 +519,15 @@ static void supervisor(void *, void *, void *)
 	uart_irq_rx_enable(uart);
 
 	for (int attempt = 1;; attempt++) {
+		if (atomic_get(&ncp.suspended)) {
+			if (ncp.state != ESP32_NCP_OFF) {
+				drop_wifi();
+				power_off();
+				ncp.state = ESP32_NCP_OFF;
+			}
+			k_sleep(K_MSEC(100));
+			continue;
+		}
 		if (ncp.state != ESP32_NCP_READY) {
 			if (bring_up() != 0) {
 				ncp.state = ESP32_NCP_FAILED;
@@ -521,11 +540,7 @@ static void supervisor(void *, void *, void *)
 		k_sleep(K_SECONDS(1));
 		if (ncp.state == ESP32_NCP_FAILED) {
 			LOG_WRN("restarting ESP32");
-			if (ncp.wifi_connected && ncp.iface) {
-				ncp.wifi_connected = false;
-				net_if_dormant_on(ncp.iface);
-				wifi_mgmt_raise_disconnect_result_event(ncp.iface, 0);
-			}
+			drop_wifi();
 			power_off();
 			k_msleep(500);
 		}
@@ -537,6 +552,20 @@ K_THREAD_DEFINE(esp32_ncp_supervisor, 2048, supervisor, NULL, NULL, NULL, K_PRIO
 enum esp32_ncp_state esp32_ncp_state(void)
 {
 	return ncp.state;
+}
+
+void esp32_ncp_power(bool on)
+{
+	atomic_set(&ncp.suspended, !on);
+	if (on) {
+		k_wakeup(esp32_ncp_supervisor);
+	} else {
+		/* Off now, so it is off before System OFF; the supervisor
+		 * catches up with the Wi-Fi state. FAILED makes it start the
+		 * ESP32 again even if the board wakes before it notices. */
+		power_off();
+		ncp.state = ESP32_NCP_FAILED;
+	}
 }
 
 /* --- Wi-Fi management ---------------------------------------------------- */

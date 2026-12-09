@@ -125,6 +125,8 @@ void servo(uint8_t pin, uint16_t us) {
   }
   ledcWrite(channel, duty);
 #endif
+#elif defined(__ZEPHYR__)
+  atomServo(pin, us);
 #else
   (void)pin;
   (void)us;

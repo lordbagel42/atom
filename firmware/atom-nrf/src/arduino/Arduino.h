@@ -47,6 +47,19 @@ extern "C" int settimeofday(const struct timeval *tv, const struct timezone *tz)
 /* picolibc has it, but only declares it for POSIX builds. */
 extern "C" struct tm *localtime_r(const time_t *t, struct tm *out);
 
+/* Servo pulses of `us` microseconds at 50 Hz on up to four pins; 0 stops them. */
+extern "C" void atomServo(pin_size_t pin, uint16_t us);
+
+/* System.sleep() on the nRF52840. atomSleep() turns the radios off and waits
+ * `ms` (0: no limit) for an edge or level (`modes` are RISING, FALLING,
+ * CHANGE, HIGH, LOW) on a pin. It returns 1 when a pin woke the board,
+ * setting *wakePin, 0 when time ran out, and -EINVAL for a pin that can't
+ * wake it. atomHibernate() enters System OFF until a pin wakes it and
+ * returns only for such a pin. */
+extern "C" int atomSleep(uint32_t ms, const pin_size_t *pins, const int *modes, uint8_t count,
+			 int *wakePin);
+extern "C" void atomHibernate(const pin_size_t *pins, const int *modes, uint8_t count);
+
 /* The nRF GPIO number (port * 32 + pin) of an Arduino pin. */
 uint32_t atomPinGpio(pin_size_t pin);
 

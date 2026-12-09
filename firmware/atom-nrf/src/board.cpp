@@ -9,6 +9,9 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/shell/shell.h>
 
+#include <openthread.h>
+#include <openthread/thread.h>
+
 #if defined(CONFIG_WIFI)
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/dhcpv4.h>
@@ -19,6 +22,9 @@
 
 extern "C" {
 #include "particle.h"
+#if defined(CONFIG_ATOM_ESP32_NCP)
+#include "ncp/esp32_ncp.h"
+#endif
 }
 
 #include "AtomSystem.h"
@@ -95,6 +101,26 @@ extern "C" void k_sys_fatal_error_handler(unsigned int reason, const struct arch
 	strncpy(last_fault.thread, name ? name : "?", sizeof(last_fault.thread) - 1);
 	atom::retainForNextBoot(atom::particle::RESET_REASON_PANIC, reason, false);
 	sys_reboot(SYS_REBOOT_COLD);
+}
+
+/* System.sleep() turns the radios off, like Particle's STOP mode: Thread,
+ * and on the Argon the ESP32. They rejoin on their own when turned on. */
+extern "C" void atom_radios(bool on)
+{
+	static bool thread_was_on;
+	otInstance *ot = openthread_get_default_instance();
+
+	openthread_mutex_lock();
+	if (!on) {
+		thread_was_on = otThreadGetDeviceRole(ot) != OT_DEVICE_ROLE_DISABLED;
+	}
+	if (thread_was_on) {
+		otThreadSetEnabled(ot, on);
+	}
+	openthread_mutex_unlock();
+#if defined(CONFIG_ATOM_ESP32_NCP)
+	esp32_ncp_power(on);
+#endif
 }
 
 extern "C" void atom_ota_boot(void);

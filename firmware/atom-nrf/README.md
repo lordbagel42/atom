@@ -84,4 +84,5 @@ The filesystem code (`src/ota/littlefs1`, Particle's LittleFS fork) only writes 
 ## Limits
 
 - `https://` and `wss://` servers must chain to ISRG Root X2 (Let's Encrypt's ECDSA root, `src/atom/ca_certs.h`). Certificate dates are not checked, since the board has no clock.
-- Fleet provisioning keys and `System.sleep()` are not implemented for these boards yet; the SDK reports them unsupported.
+- `analogWrite()` drives up to 8 pins on PWM0 and PWM1 at 1 kHz, `tone()` one pin at a time on PWM2, and `ServoOutput` up to 4 pins at 50 Hz on PWM3.
+- `System.sleep()` turns off Thread and, on the Argon, the ESP32, and keeps USB powered. `STOP` and `ULTRA_LOW_POWER` wait for the duration or a wake pin. `HIBERNATE` with only wake pins enters the nRF52840's System OFF; with a duration it sleeps like `STOP` and then resets, since System OFF keeps no timer. An Argon that sleeps takes its Thread nodes offline.

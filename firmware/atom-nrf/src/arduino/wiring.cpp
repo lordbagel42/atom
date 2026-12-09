@@ -9,6 +9,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/random/random.h>
 #include <zephyr/sys/clock.h>
+#include <zephyr/sys/poweroff.h>
 #include <sys/time.h>
 #include <zephyr/sys/printk.h>
 
@@ -47,10 +48,11 @@ uint32_t absolute(pin_size_t p)
 	return NRF_GPIO_PIN_MAP(kPins[p].port, kPins[p].pin);
 }
 
-/* --- PWM: analogWrite() and tone() drive the nRF PWM peripherals directly,
- * since Zephyr's PWM driver fixes its pins in the devicetree. Each of the
- * four peripherals has four channels sharing one period. PWM0 runs
- * analogWrite() at about 1 kHz; tone() takes a whole peripheral per pin. */
+/* --- PWM: analogWrite(), tone() and servos drive the nRF PWM peripherals
+ * directly, since Zephyr's PWM driver fixes its pins in the devicetree. Each
+ * of the four peripherals has four channels sharing one period. PWM0-1 run
+ * analogWrite() at about 1 kHz, PWM2 plays one tone() at a time, and PWM3
+ * drives up to four servos at 50 Hz with 1 us steps. */
 
 NRF_PWM_Type *const kPwm[] = {NRF_PWM0, NRF_PWM1, NRF_PWM2, NRF_PWM3};
 constexpr int kAnalogPwms = 2; /* PWM0-1: 8 analogWrite() pins */
@@ -61,8 +63,9 @@ struct AnalogPwm {
 	uint16_t seq[4] = {};
 };
 AnalogPwm analog[kAnalogPwms];
-int8_t tonePin[2] = {-1, -1}; /* on PWM2 and PWM3 */
-uint16_t toneSeq[2][4];
+int8_t tonePin[1] = {-1}; /* on PWM2 */
+uint16_t toneSeq[1][4];
+AnalogPwm servos; /* on PWM3 */
 
 void pwmStart(NRF_PWM_Type *pwm, const uint16_t *seq, const int8_t *pins, uint16_t top,
 	      uint8_t prescaler, uint32_t decoder)
@@ -85,8 +88,33 @@ void pwmStart(NRF_PWM_Type *pwm, const uint16_t *seq, const int8_t *pins, uint16
 	pwm->TASKS_SEQSTART[0] = 1;
 }
 
+/* A new duty cycle takes effect at the next period, without stopping the
+ * other channels; only a change of pins restarts the peripheral. */
+void pwmUpdate(NRF_PWM_Type *pwm, const uint16_t *seq, const int8_t *pins, uint16_t top,
+	       uint8_t prescaler, bool pinsChanged)
+{
+	if (pinsChanged || !pwm->ENABLE) {
+		pwmStart(pwm, seq, pins, top, prescaler, PWM_DECODER_LOAD_Individual);
+	} else {
+		pwm->TASKS_SEQSTART[0] = 1;
+	}
+}
+
+void servoDetach(pin_size_t p)
+{
+	for (int ch = 0; ch < 4; ch++) {
+		if (servos.pins[ch] == (int8_t)p) {
+			servos.pins[ch] = -1;
+			pwmUpdate(NRF_PWM3, servos.seq, servos.pins, 20000,
+				  PWM_PRESCALER_PRESCALER_DIV_16, true);
+		}
+	}
+}
+
+/* Frees a pin from analogWrite() and servo pulses, for another use. */
 void analogDetach(pin_size_t p)
 {
+	servoDetach(p);
 	for (auto &a : analog) {
 		for (int ch = 0; ch < 4; ch++) {
 			if (a.pins[ch] == (int8_t)p) {
@@ -105,6 +133,7 @@ struct PinIrq {
 	struct gpio_callback cb;
 	voidFuncPtrParam fn;
 	void *arg;
+	gpio_flags_t trigger;
 };
 PinIrq irqs[NUM_DIGITAL_PINS];
 
@@ -274,14 +303,53 @@ void analogWrite(pin_size_t p, int value)
 		digitalWrite(p, value >= 128 ? HIGH : LOW); /* every channel is taken */
 		return;
 	}
-	if (slot->pins[ch] != (int8_t)p) {
+	const bool added = slot->pins[ch] != (int8_t)p;
+	if (added) {
+		servoDetach(p);
 		gpio_pin_configure(port(p), kPins[p].pin, GPIO_OUTPUT_LOW);
 		slot->pins[ch] = p;
 	}
 	/* Bit 15 sets the polarity: the pin is high for `value` counts. */
 	slot->seq[ch] = (uint16_t)(value | 0x8000);
-	pwmStart(kPwm[slot - analog], slot->seq, slot->pins, kTop, PWM_PRESCALER_PRESCALER_DIV_64,
-		 PWM_DECODER_LOAD_Individual);
+	pwmUpdate(kPwm[slot - analog], slot->seq, slot->pins, kTop, PWM_PRESCALER_PRESCALER_DIV_64,
+		  added);
+}
+
+void atomServo(pin_size_t p, uint16_t us)
+{
+	if (!valid(p)) {
+		return;
+	}
+	int ch = -1;
+	for (int c = 0; c < 4 && ch < 0; c++) {
+		if (servos.pins[c] == (int8_t)p) {
+			ch = c;
+		}
+	}
+	if (us == 0) {
+		if (ch >= 0) {
+			servoDetach(p);
+			gpio_pin_set_raw(port(p), kPins[p].pin, 0);
+		}
+		return;
+	}
+	const bool added = ch < 0;
+	for (int c = 0; c < 4 && ch < 0; c++) {
+		if (servos.pins[c] < 0) {
+			ch = c;
+		}
+	}
+	if (ch < 0) {
+		return; /* four servos already */
+	}
+	if (added) {
+		analogDetach(p);
+		gpio_pin_configure(port(p), kPins[p].pin, GPIO_OUTPUT_LOW);
+		servos.pins[ch] = p;
+	}
+	/* 16 MHz / 16 = 1 MHz: one count is one microsecond, 20000 is 50 Hz. */
+	servos.seq[ch] = (uint16_t)(MIN(us, 20000) | 0x8000);
+	pwmUpdate(NRF_PWM3, servos.seq, servos.pins, 20000, PWM_PRESCALER_PRESCALER_DIV_16, added);
 }
 
 void attachInterruptParam(pin_size_t p, voidFuncPtrParam fn, PinStatus mode, void *arg)
@@ -304,6 +372,7 @@ void attachInterruptParam(pin_size_t p, voidFuncPtrParam fn, PinStatus mode, voi
 	gpio_remove_callback(port(p), &irq.cb);
 	irq.fn = fn;
 	irq.arg = arg;
+	irq.trigger = trigger;
 	gpio_init_callback(&irq.cb, onPinIrq, BIT(kPins[p].pin));
 	gpio_add_callback(port(p), &irq.cb);
 	gpio_pin_interrupt_configure(port(p), kPins[p].pin, trigger);
@@ -321,6 +390,147 @@ void detachInterrupt(pin_size_t p)
 		gpio_remove_callback(port(p), &irqs[p].cb);
 		irqs[p].fn = nullptr;
 	}
+}
+
+/* --- System.sleep() --- */
+
+void atom_radios(bool on);
+
+static K_SEM_DEFINE(wake_sem, 0, 1);
+static struct gpio_callback wake_cbs[ARRAY_SIZE(kPorts)];
+static atomic_t wake_pin;
+
+static gpio_flags_t wakeTrigger(int mode)
+{
+	switch (mode) {
+	case RISING:
+		return GPIO_INT_EDGE_RISING;
+	case FALLING:
+		return GPIO_INT_EDGE_FALLING;
+	case CHANGE:
+		return GPIO_INT_EDGE_BOTH;
+	case HIGH:
+		return GPIO_INT_LEVEL_HIGH;
+	case LOW:
+		return GPIO_INT_LEVEL_LOW;
+	default:
+		return 0;
+	}
+}
+
+/* A wake pin must be an input. One the sketch never set up gets a pull
+ * toward its idle level, as Particle's sleep does. */
+static bool prepareWakePins(const pin_size_t *pins, const int *modes, uint8_t count)
+{
+	for (uint8_t i = 0; i < count; i++) {
+		const pin_size_t p = pins[i];
+		if (!valid(p) || !wakeTrigger(modes[i]) ||
+		    nrf_gpio_pin_dir_get(absolute(p)) == NRF_GPIO_PIN_DIR_OUTPUT) {
+			return false;
+		}
+	}
+	for (uint8_t i = 0; i < count; i++) {
+		const pin_size_t p = pins[i];
+		if (nrf_gpio_pin_input_get(absolute(p)) == NRF_GPIO_PIN_INPUT_DISCONNECT) {
+			const int m = modes[i];
+			const gpio_flags_t pull = m == RISING || m == HIGH    ? GPIO_PULL_DOWN
+						  : m == FALLING || m == LOW ? GPIO_PULL_UP
+									     : 0;
+			gpio_pin_configure(port(p), kPins[p].pin, GPIO_INPUT | pull);
+		}
+	}
+	return true;
+}
+
+static void onWake(const struct device *dev, struct gpio_callback *, uint32_t fired)
+{
+	for (pin_size_t p = 0; p < NUM_DIGITAL_PINS; p++) {
+		if (port(p) == dev && (fired & BIT(kPins[p].pin))) {
+			/* Level triggers fire until turned off. */
+			gpio_pin_interrupt_configure(dev, kPins[p].pin, GPIO_INT_DISABLE);
+			atomic_cas(&wake_pin, -1, p);
+		}
+	}
+	k_sem_give(&wake_sem);
+}
+
+int atomSleep(uint32_t ms, const pin_size_t *pins, const int *modes, uint8_t count, int *wakePin)
+{
+	if (!prepareWakePins(pins, modes, count)) {
+		return -EINVAL;
+	}
+	atomic_set(&wake_pin, -1);
+	k_sem_reset(&wake_sem);
+	for (size_t i = 0; i < ARRAY_SIZE(kPorts); i++) {
+		gpio_port_pins_t mask = 0;
+		for (uint8_t j = 0; j < count; j++) {
+			if (kPins[pins[j]].port == i) {
+				mask |= BIT(kPins[pins[j]].pin);
+			}
+		}
+		gpio_init_callback(&wake_cbs[i], onWake, mask);
+		if (mask) {
+			gpio_add_callback(kPorts[i], &wake_cbs[i]);
+		}
+	}
+	/* The sketch's own handler on a wake pin sits out the sleep. An edge
+	 * needs a free GPIOTE channel; without one, the pin can't wake us. */
+	int err = 0;
+	for (uint8_t i = 0; i < count; i++) {
+		const pin_size_t p = pins[i];
+		if (irqs[p].fn) {
+			gpio_remove_callback(port(p), &irqs[p].cb);
+		}
+		if (gpio_pin_interrupt_configure(port(p), kPins[p].pin, wakeTrigger(modes[i])) != 0) {
+			err = -EINVAL;
+		}
+	}
+
+	int timedOut = 0;
+	if (!err) {
+		atom_radios(false);
+		timedOut = k_sem_take(&wake_sem, ms ? K_MSEC(ms) : K_FOREVER);
+		atom_radios(true);
+	}
+
+	for (uint8_t i = 0; i < count; i++) {
+		const pin_size_t p = pins[i];
+		gpio_pin_interrupt_configure(port(p), kPins[p].pin, GPIO_INT_DISABLE);
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(kPorts); i++) {
+		if (wake_cbs[i].pin_mask) {
+			gpio_remove_callback(kPorts[i], &wake_cbs[i]);
+		}
+	}
+	for (uint8_t i = 0; i < count; i++) {
+		const pin_size_t p = pins[i];
+		if (irqs[p].fn) {
+			gpio_add_callback(port(p), &irqs[p].cb);
+			gpio_pin_interrupt_configure(port(p), kPins[p].pin, irqs[p].trigger);
+		}
+	}
+	*wakePin = (int)atomic_get(&wake_pin);
+	return err ? err : timedOut ? 0 : 1;
+}
+
+void atomHibernate(const pin_size_t *pins, const int *modes, uint8_t count)
+{
+	if (!prepareWakePins(pins, modes, count)) {
+		return;
+	}
+	atom_radios(false);
+	for (uint8_t i = 0; i < count; i++) {
+		const pin_size_t p = pins[i];
+		const int m = modes[i];
+		const bool high = m == RISING || m == HIGH ||
+				  (m == CHANGE && !nrf_gpio_pin_read(absolute(p)));
+		gpio_pin_interrupt_configure(port(p), kPins[p].pin, GPIO_INT_DISABLE);
+		nrf_gpio_cfg_sense_set(absolute(p),
+				       high ? NRF_GPIO_PIN_SENSE_HIGH : NRF_GPIO_PIN_SENSE_LOW);
+	}
+	/* System OFF: only a wake pin or reset brings the board back, through
+	 * the bootloader like a reset. */
+	sys_poweroff();
 }
 
 unsigned long pulseIn(pin_size_t p, uint8_t state, unsigned long timeout)
@@ -380,7 +590,11 @@ void tone(uint8_t p, unsigned int frequency, unsigned long duration)
 		noTone(p);
 		return;
 	}
-	int slot = tonePin[0] == p ? 0 : tonePin[1] == p ? 1 : tonePin[0] < 0 ? 0 : 1;
+	/* One tone at a time, as on Arduino: a new pin takes over. */
+	const int slot = 0;
+	if (tonePin[slot] >= 0 && tonePin[slot] != (int8_t)p) {
+		noTone(tonePin[slot]);
+	}
 	tonePin[slot] = p;
 	analogDetach(p);
 	gpio_pin_configure(port(p), kPins[p].pin, GPIO_OUTPUT_LOW);
@@ -392,14 +606,12 @@ void tone(uint8_t p, unsigned int frequency, unsigned long duration)
 		 PWM_DECODER_LOAD_Common);
 	if (duration) {
 		/* Arduino's tone(pin, f, ms) returns at once and stops later. */
-		static struct k_work_delayable stop[2];
-		static bool init[2];
+		static struct k_work_delayable stop[1];
+		static bool init[1];
 		if (!init[slot]) {
-			k_work_init_delayable(&stop[slot], [](struct k_work *w) {
-				auto *d = k_work_delayable_from_work(w);
-				int s = d == &stop[0] ? 0 : 1;
-				if (tonePin[s] >= 0) {
-					noTone(tonePin[s]);
+			k_work_init_delayable(&stop[slot], [](struct k_work *) {
+				if (tonePin[0] >= 0) {
+					noTone(tonePin[0]);
 				}
 			});
 			init[slot] = true;
@@ -410,7 +622,7 @@ void tone(uint8_t p, unsigned int frequency, unsigned long duration)
 
 void noTone(uint8_t p)
 {
-	for (int slot = 0; slot < 2; slot++) {
+	for (int slot = 0; slot < 1; slot++) {
 		if (tonePin[slot] == p) {
 			kPwm[2 + slot]->TASKS_STOP = 1;
 			kPwm[2 + slot]->ENABLE = 0;
