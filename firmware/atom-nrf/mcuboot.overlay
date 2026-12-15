@@ -1,0 +1,16 @@
+/* Atom on a board running MCUboot instead of the Particle bootloader. */
+#include "mcuboot_layout.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &slot0_partition;
+		zephyr,console = &atom_console;
+		zephyr,shell-uart = &atom_console;
+	};
+};
+
+&zephyr_udc0 {
+	atom_console: atom_console {
+		compatible = "zephyr,cdc-acm-uart";
+	};
+};

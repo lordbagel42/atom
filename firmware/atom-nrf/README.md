@@ -100,6 +100,24 @@ Deploy a release for platform `argon` or `xenon` as for any board. The board dow
 
 The filesystem code (`src/ota/littlefs1`, Particle's LittleFS fork) only writes inside that one update, and refuses to touch a filesystem that does not look like the one the bootloader mounts. `atom ota` on the serial console shows the bootloader slots and the staged, running and saved images without writing anything. If a copy is interrupted by a power cut, the board stays in DFU mode, and `dfu-util` recovers it as in [Flash](#flash).
 
+## Matter (in progress)
+
+A Xenon can also be a Matter light that Apple Home, Google Home or Home Assistant pair over Bluetooth and control over Thread, while Atom keeps provisioning, updating and watching it. Matter needs more flash than the Particle bootloader leaves, so these images run under MCUboot instead, which replaces the Particle bootloader at 0xF4000 and gives the app 904 KB from 0x1000 (`mcuboot_layout.dtsi`). Nothing here has run on a board yet, and boards cannot be moved to MCUboot yet.
+
+The build needs nRF Connect SDK 3.4 (Nordic's Zephyr, with the Matter SDK) instead of upstream Zephyr:
+
+```sh
+west build -b particle_xenon -d build/xenon-matter firmware/atom-nrf -- \
+  -DATOM_BOOTLOADER=mcuboot -DEXTRA_CONF_FILE=matter.conf
+west build -b particle_xenon -d build/mcuboot bootloader/mcuboot/boot/zephyr -- \
+  -DEXTRA_CONF_FILE=$PWD/firmware/atom-nrf/mcuboot/mcuboot.conf \
+  -DEXTRA_DTC_OVERLAY_FILE=$PWD/firmware/atom-nrf/mcuboot/mcuboot.overlay
+```
+
+The default Matter sketch, `sketch/matter_light.cpp`, is a dimmable light on D7 whose state follows Matter and Atom both ways through `MatterLight` (`src/matter/AtomMatter.h`). It reports `matter.paired`, `matter.code` (the manual pairing code) and `matter.qr` as variables. Pairing gives the Xenon your home's Thread network, so the Argon that relays it to Atom must join the same network with `atom mesh dataset`.
+
+The images use Matter's test vendor ID and example attestation certificate. Apple Home adds them with an "Uncertified Accessory" warning; Home Assistant needs Enable test-net DCL in its Matter Server app.
+
 ## Limits
 
 - `https://` and `wss://` servers must chain to ISRG Root X2 (Let's Encrypt's ECDSA root, `src/atom/ca_certs.h`). Certificate dates are not checked, since the board has no clock.

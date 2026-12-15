@@ -1,0 +1,67 @@
+/*
+ * Flash layout of an Argon or Xenon once MCUboot replaces the Particle bootloader.
+ * The Nordic MBR stays at 0x0 and jumps to the bootloader address in
+ * UICR.NRFFW[0], which is already 0xF4000. The Particle bootloader's 48 KB
+ * becomes MCUboot, and the old SoftDevice and system-part space becomes one
+ * application slot. Settings stay at 0xE4000, where Atom keeps them today.
+ *
+ * UICR.NRFFW[1] points the MBR at a parameter page at 0x27000, inside slot
+ * 0. The MBR only uses it while it copies a bootloader (power-fail safe), so
+ * an image that installs a bootloader, such as one restoring Particle's, must
+ * leave that page free.
+ */
+
+/delete-node/ &boot_partition;
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+	partitions {
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		slot0_partition: partition@1000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x00001000 0x000e2000>;
+		};
+
+		factory_data_partition: partition@e3000 {
+			compatible = "zephyr,mapped-partition";
+			label = "factory-data";
+			reg = <0x000e3000 DT_SIZE_K(4)>;
+		};
+
+		storage_partition: partition@e4000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0x000e4000 DT_SIZE_K(64)>;
+		};
+
+		boot_partition: partition@f4000 {
+			compatible = "zephyr,mapped-partition";
+			label = "mcuboot";
+			reg = <0x000f4000 DT_SIZE_K(48)>;
+		};
+	};
+};
+
+/*
+ * External flash: 0x000000-0x289000 stays as Device OS left it (its
+ * filesystem with the DCT, and its factory area), so the board can go back.
+ * The update slot reuses Atom's current OTA staging address.
+ */
+&mx25l32 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		slot1_partition: partition@289000 {
+			label = "image-1";
+			reg = <0x00289000 0x000e1000>;
+		};
+	};
+};

@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.20.0)
 
-set(DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/app.overlay)
+# particle: under the Particle bootloader at 0x30000. mcuboot: on a board
+# whose Particle bootloader was replaced with MCUboot (mcuboot.overlay).
+set(ATOM_BOOTLOADER particle CACHE STRING "Bootloader the image runs under: particle or mcuboot")
+if(ATOM_BOOTLOADER STREQUAL "mcuboot")
+  set(DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/mcuboot.overlay)
+else()
+  set(DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/app.overlay)
+endif()
 if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/boards/${BOARD}.overlay)
   list(APPEND EXTRA_DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/boards/${BOARD}.overlay)
 endif()
@@ -35,7 +42,12 @@ endif()
 # The Atom SDK, the same library the ESP32 and ESP8266 build, and the sketch
 # that uses it.
 set(ATOM_SDK ${CMAKE_CURRENT_LIST_DIR}/../sdk/src)
-set(ATOM_SKETCH ${CMAKE_CURRENT_LIST_DIR}/sketch/sketch.cpp CACHE FILEPATH "The sketch to build")
+if(CONFIG_CHIP)
+  set(ATOM_DEFAULT_SKETCH matter_light.cpp)
+else()
+  set(ATOM_DEFAULT_SKETCH sketch.cpp)
+endif()
+set(ATOM_SKETCH ${CMAKE_CURRENT_LIST_DIR}/sketch/${ATOM_DEFAULT_SKETCH} CACHE FILEPATH "The sketch to build")
 file(GLOB ATOM_SDK_SOURCES ${ATOM_SDK}/*.cpp)
 
 target_sources(app PRIVATE
@@ -79,6 +91,26 @@ target_compile_definitions(app PRIVATE FIRMWARE_VERSION="${CONFIG_ATOM_FIRMWARE_
 # Particle's LittleFS v1, quiet and without a heap: its buffers are static.
 set_source_files_properties(src/ota/littlefs1/lfs.c src/ota/littlefs1/lfs_util.c PROPERTIES
   COMPILE_DEFINITIONS "LFS_NO_DEBUG;LFS_NO_WARN;LFS_NO_ERROR;LFS_NO_MALLOC")
+
+if(CONFIG_CHIP)
+  include(${ZEPHYR_CONNECTEDHOMEIP_MODULE_DIR}/config/nrfconnect/app/enable-gnu-std.cmake)
+  include(${ZEPHYR_NRF_MODULE_DIR}/samples/matter/common/cmake/data_model.cmake)
+  set(MATTER_COMMON ${ZEPHYR_NRF_MODULE_DIR}/samples/matter/common/src)
+  target_include_directories(app PRIVATE ${MATTER_COMMON} matter matter/zap src/matter)
+  target_sources(app PRIVATE
+    src/matter/matter.cpp
+    ${MATTER_COMMON}/app/task_executor.cpp
+    ${MATTER_COMMON}/app/matter_init.cpp
+    ${MATTER_COMMON}/app/matter_event_handler.cpp
+    ${MATTER_COMMON}/clusters/cluster_init.cpp
+  )
+  zephyr_linker_sources(SECTIONS ${MATTER_COMMON}/clusters/cluster_init.ld)
+  ncs_configure_data_model()
+endif()
+
+if(ATOM_BOOTLOADER STREQUAL "mcuboot")
+  return()
+endif()
 
 zephyr_linker_sources(ROM_START SORT_KEY 0x1particle src/particle/module_info.ld)
 
