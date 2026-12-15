@@ -1,8 +1,8 @@
 name: Deploy
 
-# Builds the production image and publishes it to GHCR. The Nest host pulls
-# ghcr.io/lordbagel42/atom:main every minute and restarts Atom on a new one
-# (deploy/nest).
+# Builds the production image and publishes it to GHCR, then has the Nest host
+# run it (deploy/nest) and waits until that revision answers /up there, so this
+# workflow fails when the deploy does, not only when the build does.
 on:
   push:
     branches: [main]
@@ -39,3 +39,35 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://atom.raygen.dev
+    steps:
+      - name: Run ${{ github.sha }} on Nest
+        env:
+          HOOKS: https://atom-deploy.raygen.dev/hooks
+          REVISION: ${{ github.sha }}
+        run: |
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            -d "{\"revision\":\"$REVISION\"}" "$HOOKS/deploy"
+          # The host gives an image 90 s to answer /up after pulling it.
+          for _ in $(seq 60); do
+            sleep 5
+            status=$(curl -fsS -m 10 "$HOOKS/status") || continue
+            echo "$status"
+            if [ "$(jq -r '.last.revision' <<<"$status")" = "$REVISION" ]; then
+              case "$(jq -r '.last.status' <<<"$status")" in
+                healthy)
+                  [ "$(jq -r '.running + " " + .up' <<<"$status")" = "$REVISION 200" ] && exit 0 ;;
+                failed)
+                  echo "::error title=Deploy failed::$(jq -r '.last.error' <<<"$status")"
+                  exit 1 ;;
+              esac
+            fi
+          done
+          echo "::error title=Deploy timed out::$REVISION was not running and healthy on Nest after 5 minutes"
+          exit 1

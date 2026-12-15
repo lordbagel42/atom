@@ -1,0 +1,7 @@
+#!/bin/sh
+# GET /hooks/status: the revision running now, whether it answers /up, and the
+# last deploy atom-update recorded.
+running=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' atom 2>/dev/null || true)
+up=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8080/up || true)
+last=$(cat /var/lib/atom-deploy/state.json 2>/dev/null || echo null)
+printf '{"running":"%s","up":"%s","last":%s}\n' "$running" "$up" "$last"

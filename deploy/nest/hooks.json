@@ -1,0 +1,28 @@
+[
+	{
+		"id": "deploy",
+		"http-methods": ["POST"],
+		"execute-command": "/usr/bin/systemctl",
+		"pass-arguments-to-command": [
+			{ "source": "string", "name": "start" },
+			{ "source": "string", "name": "--no-block" },
+			{ "source": "string", "name": "atom-update.service" }
+		],
+		"response-message": "{\"accepted\":true}\n",
+		"response-headers": [{ "name": "Content-Type", "value": "application/json" }],
+		"trigger-rule": {
+			"match": {
+				"type": "regex",
+				"regex": "^[0-9a-f]{40}$",
+				"parameter": { "source": "payload", "name": "revision" }
+			}
+		}
+	},
+	{
+		"id": "status",
+		"http-methods": ["GET"],
+		"execute-command": "/usr/local/lib/atom/atom-status",
+		"include-command-output-in-response": true,
+		"response-headers": [{ "name": "Content-Type", "value": "application/json" }]
+	}
+]

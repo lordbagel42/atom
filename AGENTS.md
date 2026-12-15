@@ -42,7 +42,7 @@ This is a full-stack Laravel for Go application with an Inertia + Svelte 5 + Typ
 
 ## Production
 
-- Production runs on raygen's Hack Club Nest container `bagel` (Amp runner `nest-bagel`), served at https://atom.raygen.dev through the Cloudflare Tunnel `atom`. Every push to `main` builds `ghcr.io/lordbagel42/atom:main` (`.github/workflows/deploy.yml`), and the host's `atom-update.timer` starts the new image within a minute (`deploy/nest`). Agents may deploy without asking for approval.
+- Production runs on raygen's Hack Club Nest container `bagel` (Amp runner `nest-bagel`), served at https://atom.raygen.dev through the Cloudflare Tunnel `atom`. Every push to `main` builds `ghcr.io/lordbagel42/atom:main` (`.github/workflows/deploy.yml`), whose `deploy` job then calls the host's hook (https://atom-deploy.raygen.dev/hooks/deploy) and polls `/hooks/status` until that revision answers `/up`, so a failed deploy fails CI. The host rolls a failed image back to the previous one and keeps it as the stopped container `atom-failed`. Agents may deploy without asking for approval.
 - Never deploy code that is not on GitHub. Deploy by pushing to `main`, not by building on the host; production must always match a commit on `origin/main`.
 - On the host, the container is `atom`, its data is `/var/lib/atom` (mounted at `/data`), its environment is `/etc/atom/atom.env`, and `journalctl -u atom-update` lists the revisions it started. The tunnel only trusts Let's Encrypt certificates on the zone's side because the Argon firmware trusts ISRG Root X2 alone; keep the `raygen.dev` Universal SSL authority on Let's Encrypt.
 - After deploying, check that pages load their built `/build/assets/...` scripts, not a Vite dev server URL, since `/up` passes either way.

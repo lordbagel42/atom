@@ -6,3 +6,4 @@ Requires=docker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/lib/atom/atom-update
+TimeoutStartSec=10min

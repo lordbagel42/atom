@@ -1,22 +1,77 @@
 #!/bin/sh
-# Runs the newest ghcr.io/lordbagel42/atom:main. atom-update.timer calls this
-# every minute; it does nothing while the running container has that image.
+# Runs the newest ghcr.io/lordbagel42/atom:main and records the result in
+# /var/lib/atom-deploy/state.json, which GET /hooks/status reports to the deploy
+# workflow. GitHub's deploy hook starts this right after a build, and
+# atom-update.timer every minute in case the hook didn't arrive.
+#
+# An image that doesn't answer /up within 90 s is stopped and kept as the
+# container atom-failed for inspection, the previous image runs again, and that
+# image is not retried until a newer one is built.
 set -eu
 
 image=ghcr.io/lordbagel42/atom:main
+dir=/var/lib/atom-deploy
+mkdir -p "$dir"
+
+record() { # status revision error
+	printf '{"status":"%s","revision":"%s","error":"%s","at":"%s"}\n' \
+		"$1" "$2" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$dir/state.json.tmp"
+	mv "$dir/state.json.tmp" "$dir/state.json"
+}
+
+revision() {
+	docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1"
+}
+
+run() {
+	docker run -d --name atom --restart unless-stopped \
+		--env-file /etc/atom/atom.env -e LOCAL_DISK_ROOT=/data/storage \
+		-v /var/lib/atom:/data -p 127.0.0.1:8080:8080 \
+		--memory 512m --log-opt max-size=10m --log-opt max-file=3 \
+		"$1" >/dev/null
+}
+
+healthy() {
+	i=0
+	while [ "$i" -lt 45 ]; do
+		[ "$(curl -s -o /dev/null -w '%{http_code}' -m 2 http://127.0.0.1:8080/up)" = 200 ] && return 0
+		sleep 2
+		i=$((i + 1))
+	done
+	return 1
+}
 
 docker pull -q "$image" >/dev/null
 want=$(docker image inspect -f '{{.Id}}' "$image")
 have=$(docker inspect -f '{{.Image}}' atom 2>/dev/null || true)
+rev=$(revision "$image")
+
 [ "$want" = "$have" ] && exit 0
+[ "$want" = "$(cat "$dir/failed-image" 2>/dev/null)" ] && exit 0
 
-echo "starting $(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")"
+echo "starting $rev"
+record deploying "$rev" ""
+docker rm -f atom-failed >/dev/null 2>&1 || true
 docker rm -f atom >/dev/null 2>&1 || true
-docker run -d --name atom --restart unless-stopped \
-	--env-file /etc/atom/atom.env -e LOCAL_DISK_ROOT=/data/storage \
-	-v /var/lib/atom:/data -p 127.0.0.1:8080:8080 \
-	--memory 512m --log-opt max-size=10m --log-opt max-file=3 \
-	"$image" >/dev/null
+run "$image"
 
-# The disk is small: drop the image this one replaced.
-docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/lordbagel42/atom >/dev/null
+if healthy; then
+	record healthy "$rev" ""
+	rm -f "$dir/failed-image"
+	# The disk is small: drop the image this one replaced.
+	docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/lordbagel42/atom >/dev/null
+	exit 0
+fi
+
+echo "$rev did not answer /up within 90 s"
+echo "$want" >"$dir/failed-image"
+docker stop atom >/dev/null
+docker rename atom atom-failed
+if [ -n "$have" ]; then
+	run "$have"
+	healthy || echo "the previous image $(revision "$have") is not healthy either"
+	record failed "$rev" "did not answer /up within 90 s; rolled back to $(revision "$have"); see docker logs atom-failed"
+else
+	record failed "$rev" "did not answer /up within 90 s; see docker logs atom-failed"
+fi
+exit 1
