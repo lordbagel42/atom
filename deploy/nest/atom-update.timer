@@ -1,9 +1,9 @@
 [Unit]
-Description=Check for a new Atom image every minute
+Description=Check for a new Atom image every 10 minutes, in case the deploy hook was missed
 
 [Timer]
 OnBootSec=30s
-OnUnitActiveSec=60s
+OnUnitActiveSec=10min
 
 [Install]
 WantedBy=timers.target

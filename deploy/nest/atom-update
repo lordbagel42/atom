@@ -2,7 +2,7 @@
 # Runs the newest ghcr.io/lordbagel42/atom:main and records the result in
 # /var/lib/atom-deploy/state.json, which GET /hooks/status reports to the deploy
 # workflow. GitHub's deploy hook starts this right after a build, and
-# atom-update.timer every minute in case the hook didn't arrive.
+# atom-update.timer every 10 minutes in case the hook was missed.
 #
 # An image that doesn't answer /up within 90 s is stopped and kept as the
 # container atom-failed for inspection, the previous image runs again, and that

@@ -5,8 +5,8 @@ After=network-online.target docker.service
 [Service]
 # POST /hooks/deploy starts atom-update; GET /hooks/status reports it. The
 # deploy hook takes no secret: it only makes the host pull the image GitHub
-# Actions already published, which the timer does every minute anyway.
-ExecStart=/usr/bin/webhook -hooks /usr/local/lib/atom/hooks.json -ip 127.0.0.1 -port 9000
+# Actions already published, which the timer also does every 10 minutes.
+ExecStart=/usr/bin/webhook -hooks /usr/local/lib/atom/hooks.json -ip 127.0.0.1 -port 9000 -verbose
 Restart=always
 RestartSec=5
 
