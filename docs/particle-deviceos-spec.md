@@ -587,7 +587,7 @@ Frame-level details are in [protocol.md](protocol.md). Device-side names are in 
 
 | Particle Device OS concept | Atom equivalent | Status |
 | --- | --- | --- |
-| **Transport & auth** (DTLS 1.2 + device keypair) | `GET /api/v1/ws` (`wss://` in production) + device-scoped bearer token | Implemented (no claim flow) |
+| **Transport & auth** (DTLS 1.2 + device keypair) | `GET /api/v1/ws` (`wss://` in production) + device-scoped bearer token | Implemented; boards with no token show a claim code (`POST /claims`) |
 | **`HELLO` + `DESCRIBE`** | `device.hello` with `functions`, `variables`, `variable_types`, `info`/`system` (merged into the device's info), `reset_reason`, `safe_mode`; `device.info` updates and `POST /devices/{id}/info` asks for a fresh report; shown as Device info in the console | Implemented |
 | **Presence (`spark/status`)** | `presence` frames plus the `atom/status` event (`online`/`offline`), renamed from `spark/status`; see [protocol.md](protocol.md#events) | Implemented |
 | **Keepalive (`Particle.keepAlive`)** | `connected.keepalive_s`, `ping`/`pong`, `keepalive` frame; the server pings a socket quiet for 30 s and drops a device that does not answer | Implemented |
