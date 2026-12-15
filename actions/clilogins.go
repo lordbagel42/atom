@@ -18,8 +18,8 @@ import (
 const cliLoginLifetime = 10 * time.Minute
 
 // Letters only, without vowels or look-alikes, so a code is easy to compare
-// against the terminal and never spells a word.
-const cliLoginAlphabet = "BCDFGHJKLMNPQRSTVWXZ"
+// against the terminal or board showing it, and never spells a word.
+const readableAlphabet = "BCDFGHJKLMNPQRSTVWXZ"
 
 var (
 	ErrCLILoginInvalid = errors.New("sign-in code is invalid or has expired")
@@ -38,7 +38,7 @@ func StartCLILogin(ctx context.Context, name string) (models.CLILogin, string, e
 		return models.CLILogin{}, "", err
 	}
 
-	code, err := cliLoginCode()
+	code, err := readableCode()
 	if err != nil {
 		return models.CLILogin{}, "", err
 	}
@@ -153,10 +153,10 @@ func memberTokenScope(member models.TeamMember) string {
 	return models.TokenScopeFleet
 }
 
-func cliLoginCode() (string, error) {
+func readableCode() (string, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("generate cli login code: %w", err)
+		return "", fmt.Errorf("generate code: %w", err)
 	}
 
 	code := make([]byte, 0, 9)
@@ -164,7 +164,7 @@ func cliLoginCode() (string, error) {
 		if i == 4 {
 			code = append(code, '-')
 		}
-		code = append(code, cliLoginAlphabet[int(v)%len(cliLoginAlphabet)])
+		code = append(code, readableAlphabet[int(v)%len(readableAlphabet)])
 	}
 
 	return string(code), nil

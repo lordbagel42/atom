@@ -11,6 +11,8 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/bugreports"
+	"app/handlers/claimacceptances"
+	"app/handlers/claims"
 	"app/handlers/clilogins"
 	"app/handlers/clilogintokens"
 	"app/handlers/connectorgrants"
@@ -20,6 +22,7 @@ import (
 	"app/handlers/connectors"
 	"app/handlers/dashboardcatalog"
 	"app/handlers/dashboards"
+	"app/handlers/deviceadoptions"
 	"app/handlers/deviceapprovals"
 	"app/handlers/devicecommands"
 	"app/handlers/deviceevents"
@@ -76,6 +79,10 @@ func API(route *routing.Router, cfg *config.Config) {
 			Without(middleware.Authenticate{}).
 			Middleware(laravelmiddleware.ThrottlePerMinute(10).WithBucket("cli-logins"))
 		v1.Post("/cli-login-tokens", clilogintokens.Store).Without(middleware.Authenticate{})
+		// Boards with no token poll here until someone claims them.
+		v1.Post("/claims", claims.Store).
+			Without(middleware.Authenticate{}).
+			Middleware(laravelmiddleware.ThrottlePerMinute(120).WithBucket("claims"))
 
 		// Each group pairs the role a caller needs with the permission an app's
 		// narrowed OAuth token needs; see models.Permissions.
@@ -182,6 +189,10 @@ func API(route *routing.Router, cfg *config.Config) {
 		fleet.Patch("/fleets/{fleet}", fleets.Update)
 		fleet.Delete("/fleets/{fleet}", fleets.Destroy)
 		fleet.Post("/fleets/{fleet}/devices", fleetdevices.Store)
+		fleet.Get("/claims", claims.Index)
+		fleet.Post("/claim-acceptances", claimacceptances.Store)
+		fleet.Put("/devices/{device}/adoption", deviceadoptions.Update)
+		fleet.Delete("/devices/{device}/adoption", deviceadoptions.Destroy)
 
 		firmware := group(middleware.Operate, models.PermissionFirmwareManage)
 		// The handler reads the upload as it arrives, so a slow uploader needs more than the default 30s.

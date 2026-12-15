@@ -39,6 +39,8 @@ type Caller struct {
 	// Fleet confines a fleet-bound token to one fleet's devices, releases,
 	// rollouts, and events. Empty means the whole team.
 	Fleet string
+	// IP is the address the request came from.
+	IP string
 }
 
 func (c Caller) Can(ability Ability) bool {
@@ -158,6 +160,7 @@ func (c Caller) StillAuthorized(ctx context.Context) bool {
 type callerContextKey struct{}
 
 func withCaller(r *web.Request, caller Caller) *web.Request {
+	caller.IP = r.IP()
 	return r.WithContext(context.WithValue(r.Context(), callerContextKey{}, caller))
 }
 

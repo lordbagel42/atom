@@ -41,8 +41,14 @@ type Device struct {
 	SafeMode             bool       `json:"safe_mode" db:",default"`
 	LastDisconnectReason string     `json:"last_disconnect_reason" db:",default"`
 	SleepingUntil        *time.Time `json:"sleeping_until"`
-	CreatedAt            time.Time  `json:"created_at"`
-	UpdatedAt            time.Time  `json:"updated_at"`
+	// LastIP is the address the device last connected from, which places
+	// boards waiting to be claimed near it.
+	LastIP string `json:"last_ip" db:",default"`
+	// AdoptingUntil is when a gateway stops adding the boards that ask to be
+	// claimed through it to its own fleet.
+	AdoptingUntil *time.Time `json:"adopting_until"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 
 	Functions     []string          `json:"functions" db:"-"`
 	Components    []DeviceComponent `json:"components" db:"-"`

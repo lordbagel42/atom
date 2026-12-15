@@ -94,6 +94,7 @@ type clientFrame struct {
 	Token    string          `json:"token,omitempty"`
 	Frame    json.RawMessage `json:"frame,omitempty"`
 	Platform string          `json:"platform,omitempty"`
+	Secret   string          `json:"secret,omitempty"`
 }
 
 // deviceKeepalive is how often devices should send a ping frame, told to each
@@ -164,7 +165,7 @@ func serveWS(w http.ResponseWriter, r *http.Request) {
 	appCtx := context.WithoutCancel(ctx)
 
 	if device != nil {
-		markDeviceOnline(appCtx, bus, device, true, "")
+		markDeviceOnline(appCtx, bus, device, true, "", caller.IP)
 	}
 
 	writeCh := make(chan any, 32)
@@ -186,7 +187,7 @@ func serveWS(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		wentOffline := bus.Unregister(sub)
 		if wentOffline && device != nil {
-			markDeviceOnline(appCtx, bus, device, false, c.goodbyeReason())
+			markDeviceOnline(appCtx, bus, device, false, c.goodbyeReason(), "")
 		}
 	}()
 
@@ -240,7 +241,7 @@ func serveWS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		switch frame.Type {
-		case "node.attach", "node.detach", "node.frame", "node.provision":
+		case "node.attach", "node.detach", "node.frame", "node.provision", "node.claim":
 			gw.handle(connCtx, appCtx, bus, frame, c.send, write)
 		default:
 			traceFrame(appCtx, sub, device, frame, func(ctx context.Context) {
@@ -384,6 +385,7 @@ type gateway struct {
 	mu            sync.Mutex
 	nodes         map[string]*node
 	lastProvision time.Time
+	lastClaim     time.Time
 }
 
 type node struct {
@@ -423,6 +425,9 @@ func (g *gateway) handle(connCtx, appCtx context.Context, bus *eventbus.Hub, fra
 
 	case "node.provision":
 		g.provision(connCtx, frame, send)
+
+	case "node.claim":
+		g.claim(connCtx, frame, send)
 
 	case "node.frame":
 		g.mu.Lock()
@@ -510,6 +515,58 @@ func (g *gateway) provision(ctx context.Context, frame clientFrame, send func(an
 	})
 }
 
+// claim relays the poll of a node that has no token and no provisioning
+// key, as POST /api/v1/claims does for a board with its own network. While
+// the gateway is adopting, the node joins the gateway's fleet straight away.
+func (g *gateway) claim(ctx context.Context, frame clientFrame, send func(any)) {
+	id := frame.Node
+	g.mu.Lock()
+	tooSoon := time.Since(g.lastClaim) < time.Second
+	if !tooSoon {
+		g.lastClaim = time.Now()
+	}
+	g.mu.Unlock()
+	if tooSoon {
+		send(nodeError(id, "too many claim requests; try again shortly"))
+		return
+	}
+	if len(id) > 64 || len(frame.Secret) > 128 || len(frame.Name) > 120 || len(frame.Platform) > 80 || len(frame.FirmwareVersion) > 64 {
+		send(nodeError(id, "claim fields are too long"))
+		return
+	}
+	// Read fresh: someone may have started adoption since the gateway connected.
+	gateway, err := model.Query[models.Device]().
+		WhereEq("team_id", g.caller.Team.ID).
+		Find(ctx, *g.caller.Token.DeviceID)
+	if err != nil {
+		send(nodeError(id, "gateway not found"))
+		return
+	}
+	result, err := actions.PollClaim(ctx, actions.ClaimRequest{
+		Secret:          frame.Secret,
+		HardwareID:      id,
+		Name:            frame.Name,
+		Platform:        frame.Platform,
+		FirmwareVersion: frame.FirmwareVersion,
+		RemoteIP:        g.caller.IP,
+		Gateway:         &gateway,
+		GatewayFleetID:  g.caller.Token.FleetID,
+	})
+	if err != nil {
+		send(nodeError(id, "claim failed: "+err.Error()))
+		return
+	}
+	reply := map[string]any{"type": "node.claim", "node": id, "status": result.Status}
+	if result.Status == actions.ClaimStatusClaimed {
+		reply["token"] = result.Token
+		reply["device_id"] = result.DeviceID
+	} else {
+		reply["code"] = result.Code
+		reply["secret"] = result.Secret
+	}
+	send(reply)
+}
+
 func (g *gateway) attach(connCtx, appCtx context.Context, bus *eventbus.Hub, frame clientFrame, send func(any), write func(any) bool) {
 	id := frame.Node
 	caller, err := middleware.TokenCaller(connCtx, frame.Token)
@@ -586,7 +643,7 @@ func (g *gateway) attach(connCtx, appCtx context.Context, bus *eventbus.Hub, fra
 		limiter:     newPublishLimiter(date.Now(connCtx)),
 		invoking:    make(chan struct{}, maxInvocationsPerConnection),
 	}
-	markDeviceOnline(appCtx, bus, n.device, true, "")
+	markDeviceOnline(appCtx, bus, n.device, true, "", g.caller.IP)
 	g.mu.Lock()
 	g.nodes[id] = n
 	g.mu.Unlock()
@@ -639,7 +696,7 @@ func (g *gateway) detach(ctx context.Context, bus *eventbus.Hub, id string, only
 	defer n.mu.Unlock()
 	n.gone = true
 	if bus.Unregister(n.sub) {
-		markDeviceOnline(ctx, bus, n.device, false, n.conn.goodbyeReason())
+		markDeviceOnline(ctx, bus, n.device, false, n.conn.goodbyeReason(), "")
 	}
 	return true
 }
@@ -1190,12 +1247,16 @@ func (c *connection) goodbyeReason() string {
 
 // markDeviceOnline records a device's presence and tells the team: watchers,
 // the atom/status event, and webhooks. goodbye is why it left, if it said.
-func markDeviceOnline(ctx context.Context, bus *eventbus.Hub, device *models.Device, online bool, goodbye string) {
+func markDeviceOnline(ctx context.Context, bus *eventbus.Hub, device *models.Device, online bool, goodbye, ip string) {
 	now := date.Now(ctx)
-	err := model.Update(ctx, device, db.Values{
+	values := db.Values{
 		"online":       online,
 		"last_seen_at": &now,
-	})
+	}
+	if ip != "" {
+		values["last_ip"] = ip
+	}
+	err := model.Update(ctx, device, values)
 	var notFound *db.NotFoundError
 	if err != nil && !errors.As(err, &notFound) {
 		return

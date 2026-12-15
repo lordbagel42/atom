@@ -33,4 +33,5 @@ var All = []db.Migration{
 	{Name: "2026_12_09_000023_create_connectors_tables", Run: createConnectorsTables},
 	{Name: "2026_12_09_000024_add_permissions_to_api_tokens_table", Run: addPermissionsToAPITokensTable},
 	{Name: "2026_12_09_000025_create_webhooks_tables", Run: createWebhooksTables},
+	{Name: "2026_12_15_000026_create_device_claims_table", Run: createDeviceClaimsTable},
 }
