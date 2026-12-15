@@ -42,8 +42,9 @@ This is a full-stack Laravel for Go application with an Inertia + Svelte 5 + Typ
 
 ## Production
 
-- Production is the Fly app `atom-raygen`, served at https://atom.raygen.dev (https://atom-raygen.fly.dev is the same app). CI deploys every push to `main` automatically; agents may deploy without asking for approval.
-- Never deploy code that is not on GitHub. Deploy by pushing to `main`, not by running `fly deploy` from a local checkout; production must always match a commit on `origin/main`.
+- Production runs on raygen's Hack Club Nest container `bagel` (Amp runner `nest-bagel`), served at https://atom.raygen.dev through the Cloudflare Tunnel `atom`. Every push to `main` builds `ghcr.io/lordbagel42/atom:main` (`.github/workflows/deploy.yml`), and the host's `atom-update.timer` starts the new image within a minute (`deploy/nest`). Agents may deploy without asking for approval.
+- Never deploy code that is not on GitHub. Deploy by pushing to `main`, not by building on the host; production must always match a commit on `origin/main`.
+- On the host, the container is `atom`, its data is `/var/lib/atom` (mounted at `/data`), its environment is `/etc/atom/atom.env`, and `journalctl -u atom-update` lists the revisions it started. The tunnel only trusts Let's Encrypt certificates on the zone's side because the Argon firmware trusts ISRG Root X2 alone; keep the `raygen.dev` Universal SSL authority on Let's Encrypt.
 - After deploying, check that pages load their built `/build/assets/...` scripts, not a Vite dev server URL, since `/up` passes either way.
 - Change production data through the app (API, MCP, or a `laravel` command) rather than raw SQL. If you must open `/data/database.sqlite` yourself, add `_pragma=foreign_keys(1)` to the DSN and run `pragma foreign_key_check` before committing: SQLite leaves foreign keys off by default, and a delete without them once left `device_variables` rows for a deleted device that failed every later migration and crash-looped the server.
 

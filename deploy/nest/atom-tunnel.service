@@ -1,0 +1,15 @@
+[Unit]
+Description=Cloudflare Tunnel serving atom.raygen.dev
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# TUNNEL_TOKEN for the atom tunnel; its ingress (atom.raygen.dev to
+# http://127.0.0.1:8080) is managed in Cloudflare.
+EnvironmentFile=/etc/atom/tunnel.env
+ExecStart=/usr/bin/env cloudflared --no-autoupdate tunnel run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

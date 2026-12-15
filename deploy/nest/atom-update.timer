@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for a new Atom image every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+
+[Install]
+WantedBy=timers.target

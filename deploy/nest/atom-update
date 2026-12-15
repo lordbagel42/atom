@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs the newest ghcr.io/lordbagel42/atom:main. atom-update.timer calls this
+# every minute; it does nothing while the running container has that image.
+set -eu
+
+image=ghcr.io/lordbagel42/atom:main
+
+docker pull -q "$image" >/dev/null
+want=$(docker image inspect -f '{{.Id}}' "$image")
+have=$(docker inspect -f '{{.Image}}' atom 2>/dev/null || true)
+[ "$want" = "$have" ] && exit 0
+
+echo "starting $(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")"
+docker rm -f atom >/dev/null 2>&1 || true
+docker run -d --name atom --restart unless-stopped \
+	--env-file /etc/atom/atom.env -e LOCAL_DISK_ROOT=/data/storage \
+	-v /var/lib/atom:/data -p 127.0.0.1:8080:8080 \
+	--memory 512m --log-opt max-size=10m --log-opt max-file=3 \
+	"$image" >/dev/null
+
+# The disk is small: drop the image this one replaced.
+docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/lordbagel42/atom >/dev/null

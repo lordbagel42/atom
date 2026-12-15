@@ -2,8 +2,6 @@ package bootstrap
 
 import (
 	"log/slog"
-	"net/url"
-	"os"
 	"slices"
 	"time"
 
@@ -48,14 +46,6 @@ func Options() laravel.Options {
 				Paths:          []string{"api/*", "mcp", ".well-known/*", "oauth/register", "oauth/token"},
 				ExposedHeaders: []string{"WWW-Authenticate"},
 			})
-			if flyApp := os.Getenv("FLY_APP_NAME"); flyApp != "" {
-				hosts := []string{flyApp + ".fly.dev"}
-				if u, err := url.Parse(cfg.App.URL); err == nil && u.Hostname() != "" {
-					hosts = append(hosts, u.Hostname(), "*."+u.Hostname())
-				}
-				m.Replace(laravelmiddleware.TrustHosts{Hosts: hosts})
-			}
-
 			m.Web.Append(auth.Session[models.User]{})
 			m.API.Append(middleware.Authenticate{Session: slices.Clone(m.Web)})
 
