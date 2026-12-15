@@ -84,6 +84,12 @@ atom mesh join <32 hex>      # on each Xenon
 
 To pick the key yourself, run `atom mesh join <key>` on the Argon too. OpenThread keeps the dataset in flash, so this survives reboots and reflashing.
 
+To join a network someone else runs, such as Home Assistant's, give the board that network's whole operational dataset. Home Assistant shows it as a hex string in its Thread settings:
+
+```text
+atom mesh dataset <hex>
+```
+
 The joining passphrase is the same in every build, so any Xenon in range can join while a window is open. The Argon would add it to your fleet, and it could watch node traffic. Keep adoption windows short and check the Xenons that appear.
 
 Treat the key like a password. Anyone who has it can answer gateway discovery and collect the device tokens that nodes send in `node.hello`, which travel unencrypted over the Thread link; Thread's own link encryption is the only protection.
