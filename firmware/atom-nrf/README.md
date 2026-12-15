@@ -116,6 +116,8 @@ west build -b particle_xenon -d build/mcuboot bootloader/mcuboot/boot/zephyr -- 
 
 The default Matter sketch, `sketch/matter_light.cpp`, is a dimmable light on D7 whose state follows Matter and Atom both ways through `MatterLight` (`src/matter/AtomMatter.h`). It reports `matter.paired`, `matter.code` (the manual pairing code) and `matter.qr` as variables. Pairing gives the Xenon your home's Thread network, so the Argon that relays it to Atom must join the same network with `atom mesh dataset`.
 
+Under MCUboot, Atom deploys `zephyr.signed.bin` the same way it deploys the Particle images: the download lands in MCUboot's update slot (external flash at 0x289000), MCUboot test-swaps it in, and the new image confirms itself once it reaches board init. A crash before then makes MCUboot swap back; after that, Atom's own fallback asks MCUboot to swap the previous image back for good. `atom ota` shows MCUboot's next swap and both slots. Images are signed with MCUboot's development key for now.
+
 The images use Matter's test vendor ID and example attestation certificate. Apple Home adds them with an "Uncertified Accessory" warning; Home Assistant needs Enable test-net DCL in its Matter Server app.
 
 ## Limits

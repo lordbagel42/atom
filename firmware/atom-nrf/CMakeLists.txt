@@ -5,6 +5,7 @@ cmake_minimum_required(VERSION 3.20.0)
 set(ATOM_BOOTLOADER particle CACHE STRING "Bootloader the image runs under: particle or mcuboot")
 if(ATOM_BOOTLOADER STREQUAL "mcuboot")
   set(DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/mcuboot.overlay)
+  list(APPEND EXTRA_CONF_FILE ${CMAKE_CURRENT_LIST_DIR}/mcuboot.conf)
 else()
   set(DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/app.overlay)
 endif()
@@ -67,10 +68,6 @@ target_sources(app PRIVATE
   src/shell.c
   src/atom/mesh.cpp
   src/ota/ota.cpp
-  src/ota/particle_dct.cpp
-  src/ota/littlefs1/lfs.c
-  src/ota/littlefs1/lfs_util.c
-  src/particle/module_info.c
   src/particle/bootloader.c
 )
 target_sources_ifdef(CONFIG_ATOM_ESP32_NCP app PRIVATE src/ncp/esp32_ncp.c src/ncp/gsm0710.c)
@@ -111,6 +108,14 @@ endif()
 if(ATOM_BOOTLOADER STREQUAL "mcuboot")
   return()
 endif()
+
+# The Particle bootloader's module header, and its DCT, where OTA queues updates.
+target_sources(app PRIVATE
+  src/ota/particle_dct.cpp
+  src/ota/littlefs1/lfs.c
+  src/ota/littlefs1/lfs_util.c
+  src/particle/module_info.c
+)
 
 zephyr_linker_sources(ROM_START SORT_KEY 0x1particle src/particle/module_info.ld)
 
