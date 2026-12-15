@@ -38,6 +38,18 @@ config ATOM_MESH_PSKD
 	  The PSKd a fresh node joins with and a gateway admits while it
 	  adopts. 6 to 32 of 0-9 and A-Z, without I, O, Q and Z.
 
+config ATOM_INSTALL_MCUBOOT
+	bool "Replace the Particle bootloader with MCUboot when Atom installs an MCUboot image"
+	depends on !BOOTLOADER_MCUBOOT
+	select FLASH_MAP
+	select MCUBOOT_BOOTUTIL_LIB
+	select PSA_WANT_ALG_ECDSA
+	select PSA_WANT_ALG_SHA_256
+	select PSA_WANT_ECC_SECP_R1_256
+	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+	help
+	  Set by ATOM_BOOTLOADER=install-mcuboot (src/ota/install_mcuboot.cpp).
+
 # Matter (matter.conf): the chip module's options and Nordic's Matter helpers.
 # Only nRF Connect SDK has them; upstream Zephyr builds skip these files.
 osource "$(ZEPHYR_CONNECTEDHOMEIP_MODULE_DIR)/config/nrfconnect/chip-module/Kconfig.features"

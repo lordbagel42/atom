@@ -1,0 +1,8 @@
+/* MCUboot as the Particle application at 0x30000 (mcuboot_test_layout.dtsi). */
+#include "../mcuboot_test_layout.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};

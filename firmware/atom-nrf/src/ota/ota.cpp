@@ -46,11 +46,19 @@
 #include "AtomJson.h"
 #include "link.h"
 
-#ifdef CONFIG_BOOTLOADER_MCUBOOT
+/* MCUboot images: on an MCUboot board, or one the installer moves to MCUboot. */
+#if defined(CONFIG_BOOTLOADER_MCUBOOT) || defined(CONFIG_ATOM_INSTALL_MCUBOOT)
+#define ATOM_MCUBOOT_IMAGES 1
+#endif
+
 #include <zephyr/devicetree.h>
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
 #include <zephyr/dfu/mcuboot.h>
 #else
 #include "particle_dct.h"
+#ifdef CONFIG_ATOM_INSTALL_MCUBOOT
+#include "install_mcuboot.h"
+#endif
 
 extern "C" {
 #include "particle.h"
@@ -63,23 +71,31 @@ namespace atom {
 namespace {
 
 constexpr uint32_t kSector = 4096;
-#ifdef CONFIG_BOOTLOADER_MCUBOOT
-constexpr uint32_t kAppStart = DT_REG_ADDR(DT_NODELABEL(slot0_partition));
+#ifdef ATOM_MCUBOOT_IMAGES
 constexpr uint32_t kSlotNew = DT_REG_ADDR(DT_NODELABEL(slot1_partition));
 constexpr uint32_t kSlotSize = DT_REG_SIZE(DT_NODELABEL(slot1_partition));
 /* MCUboot's trailer (its magic and swap flags) ends the slot. */
 constexpr uint32_t kTrailer = 3 * kSector;
 constexpr uint32_t kMaxImage = kSlotSize - kTrailer;
-/* A swap leaves the image it replaced in the update slot. */
+/* A swap leaves the image it replaced in the update slot. The installer
+ * keeps nothing to go back to, so a fallback finds no image there. */
 constexpr uint32_t kSlotPrevious = kSlotNew;
-constexpr const char *kNotInstalled = "MCUboot did not install the new image, or swapped it back";
 #else
-constexpr uint32_t kAppStart = 0x30000;
 constexpr uint32_t kMaxImage = 0xB4000; /* 0x30000-0xE4000, below the settings */
 constexpr uint32_t kSlotNew = 0x289000; /* Device OS's own OTA staging address */
 constexpr uint32_t kSlotPrevious = kSlotNew + kMaxImage;
+#endif
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
+constexpr uint32_t kAppStart = DT_REG_ADDR(DT_NODELABEL(slot0_partition));
+constexpr const char *kNotInstalled = "MCUboot did not install the new image, or swapped it back";
+#else
+constexpr uint32_t kAppStart = 0x30000;
 constexpr uint32_t kInfoOffset = 0x200; /* module_info_t, after the vectors */
+#ifdef CONFIG_ATOM_INSTALL_MCUBOOT
+constexpr const char *kNotInstalled = "MCUboot did not start the new image";
+#else
 constexpr const char *kNotInstalled = "the bootloader did not install the new image";
+#endif
 #endif
 
 /* A chunk's base64 must fit the boards' 2 KB frame buffers, wrapped in a
@@ -236,7 +252,7 @@ std::string lower(std::string s)
 	return s;
 }
 
-#ifdef CONFIG_BOOTLOADER_MCUBOOT
+#ifdef ATOM_MCUBOOT_IMAGES
 
 struct ImageHeader {
 	uint32_t magic;
@@ -252,7 +268,9 @@ struct ImageHeader {
 	uint32_t pad;
 };
 constexpr uint32_t kImageMagic = 0x96f3b83d;
+constexpr uint32_t kImageRomFixed = 0x100;
 constexpr uint16_t kTlvInfoMagic = 0x6907;
+constexpr uint32_t kSlot0 = DT_REG_ADDR(DT_NODELABEL(slot0_partition));
 
 /* The image's length through its signature TLVs, or 0 when there is no
  * MCUboot image. */
@@ -274,20 +292,6 @@ uint32_t slot_length(uint32_t slot)
 {
 	return image_length(
 		[slot](uint32_t off, void *buf, size_t n) { return flash_read(ext, slot + off, buf, n); });
-}
-
-/* The running image's length and CRC, which identifies it. */
-uint32_t running_size()
-{
-	return image_length([](uint32_t off, void *buf, size_t n) {
-		memcpy(buf, reinterpret_cast<const void *>(kAppStart + off), n);
-		return 0;
-	});
-}
-
-uint32_t running_crc()
-{
-	return crc32_ieee(reinterpret_cast<const uint8_t *>(kAppStart), running_size());
 }
 
 uint32_t image_crc(uint32_t slot, uint32_t size)
@@ -317,21 +321,15 @@ bool check_image(uint32_t slot, uint32_t size, std::string &error)
 		error = "not a signed MCUboot image";
 		return false;
 	}
+	/* imgtool --rom-fixed (mcuboot.conf): an image for another layout
+	 * would boot into the wrong addresses. */
+	ImageHeader h;
+	if (flash_read(ext, slot, &h, sizeof(h)) || !(h.flags & kImageRomFixed) ||
+	    h.load_addr != kSlot0) {
+		error = "image is not built for this board's slot 0";
+		return false;
+	}
 	return true;
-}
-
-/* The swap keeps the running image in the update slot. */
-bool keep_running_image(std::string &)
-{
-	return true;
-}
-
-/* A test swap reverts unless the new image confirms itself; a permanent
- * one stays. */
-int queue_image(uint32_t, uint32_t, bool test)
-{
-	int err = flash_erase(ext, kSlotNew + kSlotSize - kTrailer, kTrailer);
-	return err ? err : boot_request_upgrade(test ? BOOT_UPGRADE_TEST : BOOT_UPGRADE_PERMANENT);
 }
 
 #else
@@ -346,18 +344,6 @@ struct ImageInfo {
 	uint8_t function;
 	uint8_t index;
 };
-
-/* The running image's size (with its CRC) and CRC, which identifies it. */
-uint32_t running_size()
-{
-	const auto *info = reinterpret_cast<const ImageInfo *>(kAppStart + kInfoOffset);
-	return info->end - kAppStart + 4;
-}
-
-uint32_t running_crc()
-{
-	return sys_get_be32(reinterpret_cast<const uint8_t *>(kAppStart + running_size() - 4));
-}
 
 uint32_t image_crc(uint32_t slot, uint32_t size)
 {
@@ -406,6 +392,90 @@ bool check_image(uint32_t slot, uint32_t size, std::string &error)
 	return true;
 }
 
+#endif
+
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
+
+/* The running image's length and CRC, which identifies it. */
+uint32_t running_size()
+{
+	return image_length([](uint32_t off, void *buf, size_t n) {
+		memcpy(buf, reinterpret_cast<const void *>(kAppStart + off), n);
+		return 0;
+	});
+}
+
+uint32_t running_crc()
+{
+	return crc32_ieee(reinterpret_cast<const uint8_t *>(kAppStart), running_size());
+}
+
+/* The swap keeps the running image in the update slot. */
+bool keep_running_image(std::string &)
+{
+	return true;
+}
+
+/* A test swap reverts unless the new image confirms itself; a permanent
+ * one stays. */
+bool queue_image(uint32_t, uint32_t, bool test, std::string &error)
+{
+	int err = flash_erase(ext, kSlotNew + kSlotSize - kTrailer, kTrailer);
+	if (!err) {
+		err = boot_request_upgrade(test ? BOOT_UPGRADE_TEST : BOOT_UPGRADE_PERMANENT);
+	}
+	error = "cannot request the swap from MCUboot (" + std::to_string(err) + ")";
+	return err == 0;
+}
+#else
+
+#ifdef ATOM_MCUBOOT_IMAGES
+struct ImageInfo {
+	uint32_t start;
+	uint32_t end;
+	uint8_t reserved;
+	uint8_t flags;
+	uint16_t version;
+	uint16_t platform;
+	uint8_t function;
+	uint8_t index;
+};
+
+#endif
+
+/* The running image's size (with its CRC) and CRC, which identifies it. */
+uint32_t running_size()
+{
+	const auto *info = reinterpret_cast<const ImageInfo *>(kAppStart + kInfoOffset);
+	return info->end - kAppStart + 4;
+}
+
+uint32_t running_crc()
+{
+	return sys_get_be32(reinterpret_cast<const uint8_t *>(kAppStart + running_size() - 4));
+}
+
+#ifdef CONFIG_ATOM_INSTALL_MCUBOOT
+
+/* Nothing to keep: the swap replaces the Particle bootloader for good. */
+bool keep_running_image(std::string &)
+{
+	return true;
+}
+
+/* Installing replaces the bootloader and restarts; a fallback has nothing
+ * to go back to. */
+bool queue_image(uint32_t, uint32_t size, bool test, std::string &error)
+{
+	if (!test) {
+		error = "no previous image after moving to MCUboot";
+		return false;
+	}
+	return install_mcuboot(size, error);
+}
+
+#else
+
 /* Copies the running image into the previous-image slot, unless it is
  * already there. Takes about 10 s when it copies. */
 bool keep_running_image(std::string &error)
@@ -450,12 +520,14 @@ bool queued(uint32_t source, uint32_t length)
 	       slots[1].source == source && slots[1].length == length;
 }
 
-int queue_image(uint32_t slot, uint32_t size, bool)
+bool queue_image(uint32_t slot, uint32_t size, bool, std::string &error)
 {
 	int err = particle_dct::queue_update(slot, size);
-	return err && !queued(slot, size) ? err : 0;
+	error = "cannot queue the update with the bootloader (" + std::to_string(err) + ")";
+	return !err || queued(slot, size);
 }
 
+#endif
 #endif
 
 /* --- boot state, settled in board init before the sketch runs --- */
@@ -482,9 +554,8 @@ bool fall_back(const std::string &reason)
 	 * fallback; the unconfirmed record stays until the fallback is queued. */
 	save_string(kRollbackError, "rolled back: " + reason);
 	save(kRollbackDeployment, deployment);
-	int err = queue_image(kSlotPrevious, previous_size, false);
-	if (err) {
-		LOG_ERR("cannot queue the previous image (%d)", err);
+	if (!queue_image(kSlotPrevious, previous_size, false, error)) {
+		LOG_ERR("cannot queue the previous image: %s", error.c_str());
 		forget({kRollbackDeployment, kRollbackError});
 		return false;
 	}
@@ -834,13 +905,12 @@ bool AtomOTA::installStaged(const StagedUpdate &staged, std::string &error)
 	save(kPreviousSize, running_size());
 	save(kUnconfirmedDeployment, staged.deploymentId);
 
-	int err = queue_image(kSlotNew, staged.sizeBytes, true);
-	if (err) {
+	/* Before queueing: the installer does not return when it succeeds. */
+	clearStaged();
+	if (!queue_image(kSlotNew, staged.sizeBytes, true, error)) {
 		forget_unconfirmed();
-		error = "cannot queue the update with the bootloader (" + std::to_string(err) + ")";
 		return false;
 	}
-	clearStaged();
 	return true;
 }
 

@@ -1,0 +1,7 @@
+/*
+ * The installer (ATOM_BOOTLOADER=install-mcuboot): Atom under the Particle
+ * bootloader (app.overlay) that maps MCUboot's slots to prepare them.
+ * slot0 overlaps the SoftDevice and this image; the installer only erases
+ * its trailer, which lies past both.
+ */
+#include "mcuboot_slots.dtsi"

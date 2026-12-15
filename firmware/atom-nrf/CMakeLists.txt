@@ -1,13 +1,27 @@
 cmake_minimum_required(VERSION 3.20.0)
 
 # particle: under the Particle bootloader at 0x30000. mcuboot: on a board
-# whose Particle bootloader was replaced with MCUboot (mcuboot.overlay).
-set(ATOM_BOOTLOADER particle CACHE STRING "Bootloader the image runs under: particle or mcuboot")
+# whose Particle bootloader was replaced with MCUboot (mcuboot_layout.dtsi).
+# mcuboot-test: under MCUboot running as the Particle application
+# (mcuboot_test_layout.dtsi). install-mcuboot: under the Particle bootloader,
+# replacing it with MCUboot (ATOM_MCUBOOT_BIN) when Atom installs an MCUboot
+# image (src/ota/install_mcuboot.cpp).
+set(ATOM_BOOTLOADER particle CACHE STRING
+  "Bootloader the image runs under: particle, mcuboot, mcuboot-test or install-mcuboot")
+set(D ${CMAKE_CURRENT_LIST_DIR})
 if(ATOM_BOOTLOADER STREQUAL "mcuboot")
-  set(DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/mcuboot.overlay)
-  list(APPEND EXTRA_CONF_FILE ${CMAKE_CURRENT_LIST_DIR}/mcuboot.conf)
+  set(DTC_OVERLAY_FILE "${D}/mcuboot_layout.dtsi;${D}/mcuboot.overlay")
+  list(APPEND EXTRA_CONF_FILE ${D}/mcuboot.conf)
+elseif(ATOM_BOOTLOADER STREQUAL "mcuboot-test")
+  set(DTC_OVERLAY_FILE "${D}/mcuboot_test_layout.dtsi;${D}/mcuboot.overlay")
+  list(APPEND EXTRA_CONF_FILE ${D}/mcuboot.conf ${D}/mcuboot_test.conf)
+elseif(ATOM_BOOTLOADER STREQUAL "install-mcuboot")
+  set(DTC_OVERLAY_FILE "${D}/app.overlay;${D}/mcuboot_install.overlay")
+  list(APPEND EXTRA_CONF_FILE ${D}/mcuboot_install.conf)
+elseif(ATOM_BOOTLOADER STREQUAL "particle")
+  set(DTC_OVERLAY_FILE ${D}/app.overlay)
 else()
-  set(DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/app.overlay)
+  message(FATAL_ERROR "unknown ATOM_BOOTLOADER ${ATOM_BOOTLOADER}")
 endif()
 if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/boards/${BOARD}.overlay)
   list(APPEND EXTRA_DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/boards/${BOARD}.overlay)
@@ -105,8 +119,30 @@ if(CONFIG_CHIP)
   ncs_configure_data_model()
 endif()
 
-if(ATOM_BOOTLOADER STREQUAL "mcuboot")
+if(ATOM_BOOTLOADER MATCHES "^mcuboot")
   return()
+endif()
+
+if(CONFIG_ATOM_INSTALL_MCUBOOT)
+  set(ATOM_MCUBOOT_BIN "" CACHE FILEPATH "MCUboot (zephyr.bin) built with mcuboot/mcuboot.conf")
+  set(ATOM_MCUBOOT_KEY ${ZEPHYR_MCUBOOT_MODULE_DIR}/root-ec-p256.pem CACHE FILEPATH
+    "The key MCUboot checks images with")
+  if(NOT EXISTS "${ATOM_MCUBOOT_BIN}")
+    message(FATAL_ERROR "install-mcuboot needs -DATOM_MCUBOOT_BIN=<MCUboot zephyr.bin>")
+  endif()
+  set(gen ${CMAKE_BINARY_DIR}/atom_install)
+  add_custom_command(
+    OUTPUT ${gen}/mcuboot_blob.inc ${gen}/mcuboot_pubkey.inc
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${gen}
+    COMMAND ${PYTHON_EXECUTABLE} ${D}/scripts/mcuboot_install_gen.py ${ATOM_MCUBOOT_BIN}
+            ${ATOM_MCUBOOT_KEY} ${gen}/mcuboot_blob.inc ${gen}/mcuboot_pubkey.inc
+    DEPENDS ${ATOM_MCUBOOT_BIN} ${ATOM_MCUBOOT_KEY} ${D}/scripts/mcuboot_install_gen.py
+  )
+  target_sources(app PRIVATE src/ota/install_mcuboot.cpp)
+  target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
+  target_include_directories(app PRIVATE ${gen})
+  set_source_files_properties(src/ota/install_mcuboot.cpp PROPERTIES
+    OBJECT_DEPENDS "${gen}/mcuboot_blob.inc;${gen}/mcuboot_pubkey.inc")
 endif()
 
 # The Particle bootloader's module header, and its DCT, where OTA queues updates.

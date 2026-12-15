@@ -22,12 +22,6 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 
-		slot0_partition: partition@1000 {
-			compatible = "zephyr,mapped-partition";
-			label = "image-0";
-			reg = <0x00001000 0x000e2000>;
-		};
-
 		factory_data_partition: partition@e3000 {
 			compatible = "zephyr,mapped-partition";
 			label = "factory-data";
@@ -48,20 +42,4 @@
 	};
 };
 
-/*
- * External flash: 0x000000-0x289000 stays as Device OS left it (its
- * filesystem with the DCT, and its factory area), so the board can go back.
- * The update slot reuses Atom's current OTA staging address.
- */
-&mx25l32 {
-	partitions {
-		compatible = "fixed-partitions";
-		#address-cells = <1>;
-		#size-cells = <1>;
-
-		slot1_partition: partition@289000 {
-			label = "image-1";
-			reg = <0x00289000 0x000e1000>;
-		};
-	};
-};
+#include "mcuboot_slots.dtsi"

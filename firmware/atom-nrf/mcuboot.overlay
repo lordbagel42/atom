@@ -1,5 +1,4 @@
-/* Atom on a board running MCUboot instead of the Particle bootloader. */
-#include "mcuboot_layout.dtsi"
+/* Atom under MCUboot, after mcuboot_layout.dtsi or mcuboot_test_layout.dtsi. */
 
 / {
 	chosen {
