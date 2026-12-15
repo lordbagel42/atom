@@ -1,8 +1,21 @@
-/* MCUboot as the Particle application at 0x30000 (mcuboot_test_layout.dtsi). */
+/* MCUboot as the Particle application at 0x30000 (mcuboot_test_layout.dtsi),
+ * with USB serial ports for its logs and for serial recovery. */
 #include "../mcuboot_test_layout.dtsi"
 
 / {
 	chosen {
 		zephyr,code-partition = &boot_partition;
+		zephyr,console = &mcuboot_log;
+		zephyr,uart-mcumgr = &mcuboot_smp;
+	};
+};
+
+&zephyr_udc0 {
+	mcuboot_smp: mcuboot_smp {
+		compatible = "zephyr,cdc-acm-uart";
+	};
+
+	mcuboot_log: mcuboot_log {
+		compatible = "zephyr,cdc-acm-uart";
 	};
 };

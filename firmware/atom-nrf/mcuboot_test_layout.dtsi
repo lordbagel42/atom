@@ -1,8 +1,9 @@
 /*
  * For trying MCUboot without replacing the Particle bootloader, which stays
  * at 0xF4000 and can still restore the board over DFU. MCUboot runs as the
- * Particle application at 0x30000 (mcuboot/test.overlay) and boots Atom
- * from 0x3C000; settings stay at 0xE4000 and the update slot at 0x289000.
+ * Particle application at 0x30000 (mcuboot/test.overlay; 128 KB, so it fits
+ * USB logs and serial recovery) and boots Atom from 0x50000. Settings stay
+ * at 0xE4000 and the update slot at 0x289000.
  * Build with ATOM_BOOTLOADER=mcuboot-test.
  */
 
@@ -20,13 +21,13 @@
 		boot_partition: partition@30000 {
 			compatible = "zephyr,mapped-partition";
 			label = "mcuboot";
-			reg = <0x00030000 DT_SIZE_K(48)>;
+			reg = <0x00030000 DT_SIZE_K(128)>;
 		};
 
-		slot0_partition: partition@3c000 {
+		slot0_partition: partition@50000 {
 			compatible = "zephyr,mapped-partition";
 			label = "image-0";
-			reg = <0x0003c000 0x000a6000>;
+			reg = <0x00050000 0x00092000>;
 		};
 
 		storage_partition: partition@e4000 {
@@ -45,7 +46,7 @@
 
 		slot1_partition: partition@289000 {
 			label = "image-1";
-			reg = <0x00289000 0x000a5000>;
+			reg = <0x00289000 0x00091000>;
 		};
 	};
 };
