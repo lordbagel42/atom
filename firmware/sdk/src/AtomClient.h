@@ -642,6 +642,7 @@ class AtomClient : public ComponentHost {
 
   void startWebSocketIfReady();
   void provision();
+  void claim();
   void stopWebSocket();
   void handleWebSocketEvent(WStype_t type, uint8_t* payload, size_t length);
   void handleIncomingText(const std::string& text);
@@ -708,6 +709,11 @@ class AtomClient : public ComponentHost {
 
   bool wsStarted_ = false;
   uint32_t lastProvisionMs_ = 0;
+  // A board with no token and no provisioning key waits to be claimed with this code.
+  std::string claimSecret_;
+  std::string claimCode_;
+  uint32_t lastClaimNoticeMs_ = 0;
+  int claimFailStatus_ = 0;
   bool wsConnected_ = false;
   uint32_t lastVarSyncMs_ = 0;
   uint32_t lastPingMs_ = 0;

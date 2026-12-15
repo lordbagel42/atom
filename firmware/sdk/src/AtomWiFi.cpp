@@ -496,10 +496,10 @@ void AtomWiFi::processCliLine(const String& rawLine) {
     const String sub = nextToken(line, pos);
     if (sub == "set") {
       const String url = nextToken(line, pos);
-      const String token = nextToken(line, pos);
-      if (url.length() == 0 || token.length() == 0) {
+      const String token = nextToken(line, pos);  // without one, the board asks to be claimed
+      if (url.length() == 0) {
         if (cliStream_) {
-          cliStream_->println(F("Usage: cloud set <url> <token>"));
+          cliStream_->println(F("Usage: cloud set <url> [token]"));
         }
         return;
       }
@@ -511,7 +511,7 @@ void AtomWiFi::processCliLine(const String& rawLine) {
       return;
     }
     if (cliStream_) {
-      cliStream_->println(F("Usage: cloud set <url> <token>"));
+      cliStream_->println(F("Usage: cloud set <url> [token]"));
     }
     return;
   }
@@ -574,7 +574,7 @@ void AtomWiFi::printHelp() {
   cliStream_->println(F("  status                   Show Wi-Fi, cloud, and NVS status"));
   cliStream_->println(F("  wifi scan                Scan nearby Wi-Fi networks"));
   cliStream_->println(F("  wifi set <ssid> <pass>   Save Wi-Fi credentials and connect"));
-  cliStream_->println(F("  cloud set <url> <token>  Save Atom server URL and token"));
+  cliStream_->println(F("  cloud set <url> [token]  Save Atom server URL and token"));
   cliStream_->println(F("  portal                   Toggle Wi-Fi captive setup portal"));
   cliStream_->println(F("  publish <name> <data>    Publish event to the global event bus"));
   cliStream_->println(F("  reset                    Clear saved NVS credentials"));

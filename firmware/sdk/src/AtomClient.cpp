@@ -1148,9 +1148,12 @@ void AtomClient::startWebSocketIfReady() {
   if (!wifi_) return;
   const AtomConfigData& cfg = wifi_->config();
   if (!AtomConfig::hasCloudCredentials(cfg)) {
-    if (cfg.deviceToken.length() == 0 && cfg.serverUrl.length() > 0 &&
-        options_.provisioningKey.length() > 0) {
-      provision();
+    if (cfg.deviceToken.length() == 0 && cfg.serverUrl.length() > 0) {
+      if (options_.provisioningKey.length() > 0) {
+        provision();
+      } else {
+        claim();
+      }
     }
     return;
   }
@@ -1211,7 +1214,55 @@ void AtomClient::startWebSocketIfReady() {
 int platformProvision(const std::string& serverUrl, const std::string& key, const std::string& name,
                       const std::string& platform, const std::string& firmwareVersion,
                       std::string& token);
+// atom-nrf: POSTs /api/v1/claims (Argon) or sends node.claim through the gateway (Xenon). Returns
+// the HTTP status (200 when answered) or -1, and fills response with the reply.
+int platformClaim(const std::string& serverUrl, const std::string& body, std::string& response);
+// atom-nrf: the board's hardware id, as it provisions and claims with.
+std::string platformHardwareId();
 #endif
+
+namespace {
+
+#if defined(ESP32)
+constexpr const char* kPlatform = "esp32";
+#elif defined(ESP8266)
+constexpr const char* kPlatform = "esp8266";
+#elif defined(ATOM_PLATFORM)
+constexpr const char* kPlatform = ATOM_PLATFORM;
+#else
+constexpr const char* kPlatform = "";
+#endif
+
+#if defined(ESP32) || defined(ESP8266)
+// POSTs JSON to url, with a bearer token when there is one. Returns the HTTP status or a negative
+// HTTPClient error, and fills response.
+int postJson(const std::string& url, const String& bearer, const std::string& body, String& response) {
+  HTTPClient http;
+  WiFiClient plainClient;
+  WiFiClientSecure secureClient;
+  bool began = false;
+  if (url.rfind("https://", 0) == 0) {
+    secureClient.setInsecure();
+#ifdef ESP8266
+    secureClient.setBufferSizes(16384, 512);
+#endif
+    began = http.begin(secureClient, url.c_str());
+  } else {
+    began = http.begin(plainClient, url.c_str());
+  }
+  if (!began) return -1;
+
+  if (bearer.length() > 0) http.addHeader("Authorization", String("Bearer ") + bearer);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Accept", "application/json");
+  const int status = http.POST(String(body.c_str()));
+  response = status > 0 ? http.getString() : String();
+  http.end();
+  return status;
+}
+#endif
+
+}  // namespace
 
 // Registers this device with its fleet's provisioning key and stores the device token it gets
 // back, like a Particle device coming online in a product. Tried at most every 30 s.
@@ -1226,54 +1277,24 @@ void AtomClient::provision() {
   const std::string url = buildOtaDownloadUrl(serverUrl, "/api/v1/provisions");
   if (url.empty()) return;
 
-#if defined(ESP32)
-  const char* platform = "esp32";
-#elif defined(ESP8266)
-  const char* platform = "esp8266";
-#elif defined(ATOM_PLATFORM)
-  const char* platform = ATOM_PLATFORM;
-#else
-  const char* platform = "";
-#endif
-#if defined(ESP32) || defined(ESP8266)
   const String name = cfg.deviceName.length() > 0 ? cfg.deviceName : options_.defaultDeviceName;
+#if defined(ESP32) || defined(ESP8266)
   const std::string body = buildProvisionBody(
       std::string(WiFi.macAddress().c_str()),
       std::string(name.c_str()),
-      platform,
+      kPlatform,
       std::string(options_.firmwareVersion.c_str()));
-
-  HTTPClient http;
-  WiFiClient plainClient;
-  WiFiClientSecure secureClient;
-  bool began = false;
-  if (url.rfind("https://", 0) == 0) {
-    secureClient.setInsecure();
-#ifdef ESP8266
-    secureClient.setBufferSizes(16384, 512);
-#endif
-    began = http.begin(secureClient, url.c_str());
-  } else {
-    began = http.begin(plainClient, url.c_str());
-  }
-  if (!began) return;
-
-  http.addHeader("Authorization", String("Bearer ") + options_.provisioningKey);
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("Accept", "application/json");
-  const int status = http.POST(String(body.c_str()));
-  const String response = status > 0 ? http.getString() : String();
-  http.end();
+  String response;
+  const int status = postJson(url, options_.provisioningKey, body, response);
   const std::string token = status == 201 ? parseProvisionToken(std::string(response.c_str())) : "";
 #elif defined(__ZEPHYR__)
-  const String name = cfg.deviceName.length() > 0 ? cfg.deviceName : options_.defaultDeviceName;
   std::string token;
   const int status = platformProvision(serverUrl, std::string(options_.provisioningKey.c_str()),
-                                       std::string(name.c_str()), platform,
+                                       std::string(name.c_str()), kPlatform,
                                        std::string(options_.firmwareVersion.c_str()), token);
   if (status != 201) token.clear();
 #else
-  (void)platform;
+  (void)name;
   const int status = -1;
   const std::string token;
 #endif
@@ -1290,6 +1311,82 @@ void AtomClient::provision() {
     options_.cliStream->println(F("[Atom] Provisioned. Approve this device in its fleet if it waits in quarantine."));
   }
   wifi_->setCloud(cfg.serverUrl, String(token.c_str()));
+}
+
+// Asks the server to let someone claim this board, and stores the device token once they do. The
+// board shows a code until then: entered in the console, or picked from the boards waiting nearby,
+// or accepted by an adopting gateway. Polled every 10 s.
+void AtomClient::claim() {
+  constexpr uint32_t kClaimPollMs = 10000;
+  constexpr uint32_t kClaimNoticeMs = 60000;
+  const uint32_t now = millis();
+  if (lastProvisionMs_ != 0 && now - lastProvisionMs_ < kClaimPollMs) return;
+  lastProvisionMs_ = now == 0 ? 1 : now;
+
+  const AtomConfigData& cfg = wifi_->config();
+  const std::string serverUrl(cfg.serverUrl.c_str());
+  const String name = cfg.deviceName.length() > 0 ? cfg.deviceName : options_.defaultDeviceName;
+#if defined(ESP32) || defined(ESP8266)
+  const std::string hardwareId(WiFi.macAddress().c_str());
+#elif defined(__ZEPHYR__)
+  const std::string hardwareId = platformHardwareId();
+#else
+  const std::string hardwareId;
+#endif
+  const std::string body = buildClaimBody(hardwareId, std::string(name.c_str()), kPlatform,
+                                          std::string(options_.firmwareVersion.c_str()), claimSecret_);
+
+  std::string response;
+#if defined(ESP32) || defined(ESP8266)
+  const std::string url = buildOtaDownloadUrl(serverUrl, "/api/v1/claims");
+  if (url.empty()) return;
+  String raw;
+  const int status = postJson(url, String(), body, raw);
+  response = raw.c_str();
+#elif defined(__ZEPHYR__)
+  const int status = platformClaim(serverUrl, body, response);
+#else
+  (void)body;
+  const int status = -1;
+#endif
+  const ClaimReply reply = status == 200 ? parseClaimReply(response) : ClaimReply{};
+  if (reply.status.empty()) {
+    if (options_.cliStream && status != claimFailStatus_) {
+      options_.cliStream->print(F("[Atom] Claim request failed: HTTP "));
+      options_.cliStream->println(status);
+    }
+    claimFailStatus_ = status;
+    return;
+  }
+  claimFailStatus_ = 0;
+
+  if (reply.status == "claimed") {
+    claimSecret_.clear();
+    claimCode_.clear();
+    if (options_.cliStream) {
+      // The console's Add device page reads this line to name the new device.
+      options_.cliStream->print(F("[Atom] Claimed as device "));
+      options_.cliStream->print(reply.deviceId);
+      options_.cliStream->println(F(". Connecting to Atom."));
+    }
+    wifi_->setCloud(cfg.serverUrl, String(reply.token.c_str()));
+    return;
+  }
+
+  claimSecret_ = reply.secret;
+  if (reply.code != claimCode_ || now - lastClaimNoticeMs_ >= kClaimNoticeMs) {
+    claimCode_ = reply.code;
+    lastClaimNoticeMs_ = now;
+    if (options_.cliStream) {
+      const std::string link = !reply.claimUrl.empty()
+          ? reply.claimUrl
+          : buildOtaDownloadUrl(serverUrl, "/devices/new?code=" + reply.code);
+      options_.cliStream->print(F("[Atom] Claim this board with code "));
+      options_.cliStream->print(reply.code.c_str());
+      options_.cliStream->print(F(" at "));
+      options_.cliStream->println(link.c_str());
+    }
+  }
 }
 
 void AtomClient::stopWebSocket() {
@@ -1620,6 +1717,16 @@ particle::UpdateStatus AtomClient::updateStatus() const {
   return wsConnected_ ? particle::UpdateStatus::NOT_AVAILABLE : particle::UpdateStatus::UNKNOWN;
 }
 
+// Boards answer the commands the SDK doesn't know here, such as adopt on an atom-nrf gateway. Returns
+// false for a command the board doesn't know either; otherwise sets status (done, failed or
+// unsupported) and error.
+__attribute__((weak)) bool platformCommand(const std::string& command, std::string& status, std::string& error) {
+  (void)command;
+  (void)status;
+  (void)error;
+  return false;
+}
+
 void AtomClient::handleCommand(const std::string& commandId, const std::string& command) {
   const auto reply = [&](const char* status, const std::string& error = "") {
     sendRawFrame(buildCommandResultFrame(commandId, command, status, error));
@@ -1646,7 +1753,13 @@ void AtomClient::handleCommand(const std::string& commandId, const std::string& 
   } else if (command == "factory_reset") {
     kind = PendingReset::FactoryReset;
   } else {
-    reply("unsupported", "unknown command");
+    std::string status;
+    std::string error;
+    if (platformCommand(command, status, error)) {
+      reply(status.c_str(), error);
+    } else {
+      reply("unsupported", "unknown command");
+    }
     return;
   }
 

@@ -33,6 +33,26 @@ void testProvisioning() {
   assert(parseProvisionToken(R"({"message":"This device was denied"})").empty());
   assert(parseProvisionToken("not json").empty());
 
+  const std::string first = buildClaimBody("4ebef8911f7c369e", "", "xenon", "0.3.0", "");
+  JsonDocument claim;
+  assert(!deserializeJson(claim, first));
+  assert(std::string(claim["hardware_id"] | "") == "4ebef8911f7c369e");
+  assert(claim["secret"].isNull());
+  JsonDocument again;
+  assert(!deserializeJson(again, buildClaimBody("4ebef8911f7c369e", "", "xenon", "0.3.0", "clm_1")));
+  assert(std::string(again["secret"] | "") == "clm_1");
+
+  const ClaimReply pending = parseClaimReply(
+      R"({"claim":{"status":"pending","code":"BCDF-GHJK","secret":"clm_1"},"claim_url":"https://a.test/devices/new?code=BCDF-GHJK"})");
+  assert(pending.status == "pending" && pending.code == "BCDF-GHJK" && pending.secret == "clm_1");
+  assert(pending.claimUrl == "https://a.test/devices/new?code=BCDF-GHJK" && pending.token.empty());
+  const ClaimReply relayed = parseClaimReply(
+      R"({"type":"node.claim","node":"4ebe","status":"claimed","token":"dos_abc","device_id":9})");
+  assert(relayed.status == "claimed" && relayed.token == "dos_abc" && relayed.deviceId == 9);
+  assert(parseClaimReply(R"({"claim":{"status":"claimed"}})").status.empty());
+  assert(parseClaimReply(R"({"type":"error","node":"4ebe","message":"claim failed"})").status.empty());
+  assert(parseClaimReply("not json").status.empty());
+
   assert(buildOtaDownloadUrl("wss://atom.raygen.dev/", "/api/v1/provisions") ==
          "https://atom.raygen.dev/api/v1/provisions");
   pass("provisioning body, token, and URL");

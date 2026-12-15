@@ -494,6 +494,39 @@ std::string parseProvisionToken(const std::string& body) {
   return token;
 }
 
+std::string buildClaimBody(
+    const std::string& hardwareId,
+    const std::string& name,
+    const std::string& platform,
+    const std::string& firmwareVersion,
+    const std::string& secret) {
+  JsonDocument doc;
+  doc["hardware_id"] = hardwareId;
+  if (!secret.empty()) doc["secret"] = secret;
+  if (!name.empty()) doc["name"] = name;
+  if (!platform.empty()) doc["platform"] = platform;
+  if (!firmwareVersion.empty()) doc["firmware_version"] = firmwareVersion;
+  return toJson(doc);
+}
+
+ClaimReply parseClaimReply(const std::string& body) {
+  ClaimReply reply;
+  JsonDocument doc;
+  if (parseJson(doc, body.c_str())) return reply;
+  JsonVariantConst root = doc.as<JsonVariantConst>();
+  JsonVariantConst claim = root["claim"].is<JsonObjectConst>() ? root["claim"] : root;
+  const std::string status = claim["status"] | "";
+  if (status != "pending" && status != "claimed") return reply;
+  reply.status = status;
+  reply.code = claim["code"] | "";
+  reply.secret = claim["secret"] | "";
+  reply.token = claim["token"] | "";
+  reply.claimUrl = doc["claim_url"] | "";
+  reply.deviceId = claim["device_id"] | 0L;
+  if (reply.status == "claimed" && reply.token.empty()) reply.status.clear();
+  return reply;
+}
+
 std::string buildOtaDownloadUrl(const std::string& serverUrl, const std::string& otaUrl) {
   std::string target = trimWhitespace(otaUrl);
   if (target.empty()) {

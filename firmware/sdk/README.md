@@ -15,7 +15,7 @@ A Particle-inspired C++ firmware SDK for **PlatformIO**, **ESP32**, and **Arduin
 - **Wi-Fi Captive Setup Portal**: Launches `Atom-Setup-XXXX` at `http://192.168.4.1` with Wi-Fi network scanning and credential form.
 - **OTA updates**: ESP32 and the Particle Argon and Xenon download updates in the background and installs them when the update policy allows (at once, when idle, on acknowledgement, or in a time window), then falls back to the previous firmware if the new one does not reach Atom. See [OTA updates](#ota-updates).
 - **Status LED**: Particle's status LED on a NeoPixel or a single-color LED you choose at `device.begin()`, with Particle's `RGB`, `LEDStatus` and `LEDSystemTheme` APIs.
-- **Built-in Serial CLI (115200 baud)**: `help`, `status`, `wifi scan`, `wifi set <ssid> <pass>`, `cloud set <url> <token>`, `portal`, `publish <name> <data>`, `reset`, `reboot`.
+- **Built-in Serial CLI (115200 baud)**: `help`, `status`, `wifi scan`, `wifi set <ssid> <pass>`, `cloud set <url> [token]`, `portal`, `publish <name> <data>`, `reset`, `reboot`.
 
 ## Installation
 
@@ -330,6 +330,12 @@ device.config()
 ```
 
 A device with no stored token posts its Wi-Fi MAC address to `POST /api/v1/provisions` on first connect and stores the device token it gets back, like a Particle device coming online in a product. Unless the fleet approves new devices automatically, the device then waits in quarantine: the server refuses its socket with 403 until someone approves it on the fleet's page (or `atom fleet approve`). A failed attempt is retried every 30 seconds. A device that provisions again, after its storage was erased, gets a new token and goes back into quarantine; a denied device can't provision again.
+
+### Claiming a board with a code
+
+A board with a server but neither a token nor a provisioning key asks to be claimed. It prints `[Atom] Claim this board with code ABCD-EFGH at https://…/devices/new?code=ABCD-EFGH` on serial and polls `POST /api/v1/claims` every 10 seconds. Enter the code on the console's Add device page, or press Add next to the board in the page's nearby list. The board stores the token on its next poll and connects. `cloud set <url>` with no token starts this from the serial CLI.
+
+To add several boards without typing codes, press Adopt next to a board that is already online. For 5 minutes it claims, into its own fleet, every board that asks from the same network.
 
 If the sketch or another library already defines one of the short names (`State`, `Button` and `Color` are common), add `-DATOM_NO_GLOBAL_NAMES` and write `atom::Button`, `atom::State`, `atom::Color::Red` and so on.
 

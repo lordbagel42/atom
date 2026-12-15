@@ -410,6 +410,29 @@ std::string buildProvisionBody(
 // The device token in a provisioning response, or "" when the body has none.
 std::string parseProvisionToken(const std::string& body);
 
+// Body for POST /api/v1/claims (and the node.claim frame), which a board with no token and no
+// provisioning key sends until someone claims it. secret is "" on the first poll.
+std::string buildClaimBody(
+    const std::string& hardwareId,
+    const std::string& name,
+    const std::string& platform,
+    const std::string& firmwareVersion,
+    const std::string& secret);
+
+// The answer to a claim poll: a code to show while status is "pending", or the device token once
+// it is "claimed". status is "" when the body is neither.
+struct ClaimReply {
+  std::string status;
+  std::string code;
+  std::string secret;
+  std::string token;
+  std::string claimUrl;
+  long deviceId = 0;
+};
+
+// Reads {"claim":{...},"claim_url":...} from POST /api/v1/claims, or a gateway's node.claim frame.
+ClaimReply parseClaimReply(const std::string& body);
+
 // Outgoing frame builders matching Go handlers/ws/ws.go wire protocol.
 // info is what the console shows under Device info, such as chip, ip, and reset_reason.
 std::string buildHelloFrame(
