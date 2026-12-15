@@ -157,7 +157,7 @@ int open_tcp(const atom::ParsedServerURL &url)
 	return sock;
 }
 
-/* One HTTP/1.1 request on its own connection, for provisioning before the
+/* One HTTP/1.1 request on its own connection, for provisioning or claiming before the
  * board has a token (so before the WebSocket, and its TLS session, exist).
  * Returns the status, or -1, and the body. */
 int http_post(const atom::ParsedServerURL &url, const std::string &path, const std::string &auth,
@@ -170,8 +170,11 @@ int http_post(const atom::ParsedServerURL &url, const std::string &path, const s
 	struct zsock_timeval timeout = {.tv_sec = 15};
 	zsock_setsockopt(sock, ZSOCK_SOL_SOCKET, ZSOCK_SO_RCVTIMEO, &timeout, sizeof(timeout));
 	zsock_setsockopt(sock, ZSOCK_SOL_SOCKET, ZSOCK_SO_SNDTIMEO, &timeout, sizeof(timeout));
-	const std::string request = "POST " + path + " HTTP/1.1\r\nHost: " + url.host +
-				    "\r\nAuthorization: Bearer " + auth +
+	/* The server builds the claim link from Host, so keep a non-default port. */
+	const bool default_port = url.port == (url.ssl ? 443 : 80);
+	const std::string host = default_port ? url.host : url.host + ":" + std::to_string(url.port);
+	const std::string request = "POST " + path + " HTTP/1.1\r\nHost: " + host +
+				    (auth.empty() ? "" : "\r\nAuthorization: Bearer " + auth) +
 				    "\r\nContent-Type: application/json\r\nAccept: application/json"
 				    "\r\nContent-Length: " + std::to_string(body.size()) +
 				    "\r\nConnection: close\r\n\r\n" + body;
@@ -355,6 +358,15 @@ int platformProvision(const std::string &serverUrl, const std::string &key, cons
 				     response);
 	token = parseProvisionToken(response);
 	return status;
+}
+
+int platformClaim(const std::string &serverUrl, const std::string &body, std::string &response)
+{
+	const ParsedServerURL url = parseServerUrl(serverUrl, "");
+	if (!url.valid) {
+		return -1;
+	}
+	return http_post(url, "/api/v1/claims", "", body, response);
 }
 
 } // namespace atom

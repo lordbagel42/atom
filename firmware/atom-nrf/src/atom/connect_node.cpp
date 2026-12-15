@@ -238,30 +238,23 @@ K_THREAD_DEFINE(atom_node_thread, 4096, node_thread, nullptr, nullptr, nullptr,
 
 namespace atom {
 
-/* A node has no route to the server: the gateway relays node.provision over
- * its own connection, and the answer comes back on this session. */
-int platformProvision(const std::string &, const std::string &key, const std::string &name,
-		      const std::string &platform, const std::string &firmwareVersion,
-		      std::string &token)
+/* A node has no route to the server: the gateway relays node.provision and
+ * node.claim over its own connection, and the answer comes back on this
+ * session. Returns the answer's line, or "" when none came. */
+static std::string ask_gateway(JsonDocument &req)
 {
 	int fd = open_gateway();
 	if (fd < 0) {
-		return -1;
+		return "";
 	}
-	JsonDocument req;
-	req["type"] = "node.provision";
 	req["node"] = link::hardware_id();
-	req["token"] = key;
-	req["name"] = name;
-	req["platform"] = platform;
-	req["firmware_version"] = firmwareVersion;
 	const std::string line = toJson(req) + "\n";
-	int status = -1;
+	std::string answer;
 	if (zsock_send(fd, line.data(), line.size(), 0) == (ssize_t)line.size()) {
 		std::string rx;
 		char buf[256];
 		const int64_t deadline = k_uptime_get() + 15000;
-		while (status < 0 && k_uptime_get() < deadline) {
+		while (answer.empty() && k_uptime_get() < deadline) {
 			struct zsock_pollfd pfd = {fd, ZSOCK_POLLIN, 0};
 			if (zsock_poll(&pfd, 1, 1000) <= 0) {
 				continue;
@@ -272,25 +265,59 @@ int platformProvision(const std::string &, const std::string &key, const std::st
 			}
 			rx.append(buf, n);
 			const size_t nl = rx.find('\n');
-			if (nl == std::string::npos) {
-				continue;
-			}
-			JsonDocument doc;
-			if (parseJson(doc, rx.substr(0, nl).c_str()) != DeserializationError::Ok) {
-				break;
-			}
-			const char *type = doc["type"] | "";
-			if (strcmp(type, "node.provisioned") == 0) {
-				token = doc["token"] | "";
-				status = 201;
-			} else {
-				LOG_WRN("provisioning refused: %s", (const char *)(doc["message"] | ""));
-				status = 403;
+			if (nl != std::string::npos) {
+				answer = rx.substr(0, nl);
 			}
 		}
 	}
 	zsock_close(fd);
-	return status;
+	return answer;
+}
+
+int platformProvision(const std::string &, const std::string &key, const std::string &name,
+		      const std::string &platform, const std::string &firmwareVersion,
+		      std::string &token)
+{
+	JsonDocument req;
+	req["type"] = "node.provision";
+	req["token"] = key;
+	req["name"] = name;
+	req["platform"] = platform;
+	req["firmware_version"] = firmwareVersion;
+	const std::string answer = ask_gateway(req);
+	if (answer.empty()) {
+		return -1;
+	}
+	JsonDocument doc;
+	if (parseJson(doc, answer.c_str()) != DeserializationError::Ok) {
+		return -1;
+	}
+	if (strcmp(doc["type"] | "", "node.provisioned") != 0) {
+		LOG_WRN("provisioning refused: %s", (const char *)(doc["message"] | ""));
+		return 403;
+	}
+	token = doc["token"] | "";
+	return 201;
+}
+
+int platformClaim(const std::string &, const std::string &body, std::string &response)
+{
+	JsonDocument req;
+	if (parseJson(req, body.c_str()) != DeserializationError::Ok) {
+		return -1;
+	}
+	req["type"] = "node.claim";
+	response = ask_gateway(req);
+	if (response.empty()) {
+		return -1;
+	}
+	if (response.find("\"type\":\"node.claim\"") == std::string::npos) {
+		JsonDocument doc;
+		parseJson(doc, response.c_str());
+		LOG_WRN("claim refused: %s", (const char *)(doc["message"] | ""));
+		return 403;
+	}
+	return 200;
 }
 
 } // namespace atom

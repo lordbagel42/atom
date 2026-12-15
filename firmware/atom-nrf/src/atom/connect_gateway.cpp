@@ -31,7 +31,7 @@ struct Session {
 	std::string id;     /* set by node.hello */
 	std::string token;  /* lets the same node replace a stale session */
 	bool attached = false;
-	bool provisioning = false; /* a node.provision session, closed once answered */
+	bool provisioning = false; /* a node.provision or node.claim session, closed once answered */
 	bool closing = false;
 	bool notify = true; /* tell the server when closing */
 	int64_t opened_at = 0;
@@ -136,7 +136,8 @@ void on_node_line(Session &s, const std::string &line)
 	}
 	const char *type = doc["type"] | "";
 
-	if (s.id.empty() && strcmp(type, "node.provision") == 0) {
+	const bool claim = strcmp(type, "node.claim") == 0;
+	if (s.id.empty() && (claim || strcmp(type, "node.provision") == 0)) {
 		const char *id = doc["node"] | "";
 		if (!*id || !uplink_ready || find(id)) {
 			close_session(s, false);
@@ -146,11 +147,15 @@ void on_node_line(Session &s, const std::string &line)
 		s.id = id;
 		s.provisioning = true;
 		s.notify = false;
-		LOG_INF("node %s is provisioning", id);
+		LOG_INF("node %s is %s", id, claim ? "asking to be claimed" : "provisioning");
 		JsonDocument out;
-		out["type"] = "node.provision";
+		out["type"] = type;
 		out["node"] = id;
-		out["token"] = doc["token"];
+		if (claim) {
+			out["secret"] = doc["secret"];
+		} else {
+			out["token"] = doc["token"];
+		}
 		out["name"] = doc["name"];
 		out["platform"] = doc["platform"];
 		out["firmware_version"] = doc["firmware_version"];
@@ -372,8 +377,9 @@ void gateway_frame(const std::string &text)
 		return;
 	}
 	if (s->provisioning) {
-		/* node.provisioned or the server's refusal: the node reads it and hangs up. */
-		if (strcmp(type, "node.provisioned") == 0 || strcmp(type, "error") == 0) {
+		/* node.provisioned, node.claim or the server's refusal: the node reads it and hangs up. */
+		if (strcmp(type, "node.provisioned") == 0 || strcmp(type, "node.claim") == 0 ||
+		    strcmp(type, "error") == 0) {
 			send_line(*s, text);
 		}
 		return;

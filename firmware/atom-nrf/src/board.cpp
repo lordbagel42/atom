@@ -89,15 +89,16 @@ struct FaultRecord {
 	uint32_t magic;
 	uint32_t reason;
 	uint32_t pc;
+	uint32_t lr; /* the caller, when pc is a bad jump such as 0 */
 	char thread[16];
 };
 static __noinit FaultRecord last_fault;
-static constexpr uint32_t kFaultMagic = 0xFA017ED1;
+static constexpr uint32_t kFaultMagic = 0xFA017ED5; /* changes with FaultRecord's layout */
 
 extern "C" void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 {
 	const char *name = k_thread_name_get(k_current_get());
-	last_fault = {kFaultMagic, reason, esf ? esf->basic.pc : 0, {}};
+	last_fault = {kFaultMagic, reason, esf ? esf->basic.pc : 0, esf ? esf->basic.lr : 0, {}};
 	strncpy(last_fault.thread, name ? name : "?", sizeof(last_fault.thread) - 1);
 	atom::retainForNextBoot(atom::particle::RESET_REASON_PANIC, reason, false);
 	sys_reboot(SYS_REBOOT_COLD);
@@ -135,8 +136,8 @@ extern "C" void atom_board_init(void)
 		PARTICLE_PLATFORM_NAME, id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7]);
 
 	if (last_fault.magic == kFaultMagic) {
-		LOG_ERR("restarted after a fault: reason %u in thread %s at pc 0x%08x",
-			last_fault.reason, last_fault.thread, last_fault.pc);
+		LOG_ERR("restarted after a fault: reason %u in thread %s at pc 0x%08x, lr 0x%08x",
+			last_fault.reason, last_fault.thread, last_fault.pc, last_fault.lr);
 		last_fault.magic = 0;
 	}
 

@@ -33,5 +33,5 @@ static int cmd_mem(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-SHELL_SUBCMD_ADD((atom), mem, NULL, "Show heap and stack use (`mbedtls heap` for TLS)", cmd_mem, 1,
+SHELL_SUBCMD_ADD((atom), mem, NULL, "Show heap and stack use", cmd_mem, 1,
 		 0);

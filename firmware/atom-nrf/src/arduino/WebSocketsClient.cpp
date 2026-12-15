@@ -185,6 +185,15 @@ __attribute__((weak)) void gateway_uplink_changed(bool) {}
 
 } // namespace atom::link
 
+namespace atom {
+
+std::string platformHardwareId()
+{
+	return link::hardware_id();
+}
+
+} // namespace atom
+
 using namespace atom::link;
 
 void WebSocketsClient::start(const char *host, uint16_t port, const char *url, bool tls)

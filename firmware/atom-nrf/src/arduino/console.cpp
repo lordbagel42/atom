@@ -100,7 +100,7 @@ static int to_sketch(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_CMD_ARG_REGISTER(status, NULL, "Show Wi-Fi and cloud status", to_sketch, 1, 0);
 SHELL_CMD_ARG_REGISTER(wifi, NULL, "wifi scan | wifi set <ssid> <pass>", to_sketch, 2, 8);
-SHELL_CMD_ARG_REGISTER(cloud, NULL, "cloud set <url> <token>", to_sketch, 2, 2);
+SHELL_CMD_ARG_REGISTER(cloud, NULL, "cloud set <url> [token]", to_sketch, 2, 2);
 SHELL_CMD_ARG_REGISTER(publish, NULL, "publish <name> <data>", to_sketch, 2, 8);
 SHELL_CMD_ARG_REGISTER(reset, NULL, "Clear saved credentials", to_sketch, 1, 0);
 SHELL_CMD_ARG_REGISTER(reboot, NULL, "Restart the device", to_sketch, 1, 0);

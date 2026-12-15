@@ -8,7 +8,7 @@ config ATOM_ESP32_NCP
 
 config ATOM_FIRMWARE_VERSION
 	string "Firmware version reported to the Atom server"
-	default "0.1.0"
+	default "0.4.0"
 
 config ATOM_WS_UPLINK
 	bool "Connect to the Atom server directly over a WebSocket"
@@ -30,5 +30,12 @@ config ATOM_CONNECT_GATEWAY
 config ATOM_CONNECT_NODE
 	bool "Reach the Atom server through a Thread gateway (Atom Connect node)"
 	default y if NET_L2_OPENTHREAD && !ATOM_WS_UPLINK
+
+config ATOM_MESH_PSKD
+	string "Thread joining credential shared by every image"
+	default "J01NATM3"
+	help
+	  The PSKd a fresh node joins with and a gateway admits while it
+	  adopts. 6 to 32 of 0-9 and A-Z, without I, O, Q and Z.
 
 source "Kconfig.zephyr"

@@ -28,11 +28,17 @@ west build -b particle_xenon -d build/xenon firmware/atom-nrf
 
 The image to flash is `build/<board>/zephyr/atom-particle_<board>.bin`: `zephyr.bin` with the Particle module header's end address and CRC filled in by `scripts/particle_module.py`.
 
-The normal build leaves out Zephyr's diagnostic shells to save about 80 KB of flash. For `kernel thread stacks`, `device list`, `net ...` and `mbedtls heap`, add `debug.conf`:
+The normal build leaves out Zephyr's diagnostic shells to save about 80 KB of flash. For `kernel thread stacks`, `device list`, `net ...` and `mbedtls heap` (Xenon only; the Argon's TLS memory shows in `atom mem`), add `debug.conf`:
 
 ```sh
 west build -b particle_argon -d build/argon-debug firmware/atom-nrf -- -DEXTRA_CONF_FILE=debug.conf
 ```
+
+## Set up from the browser
+
+In Chrome or Edge, open Add device in the console and choose Set up over USB. The page switches the board into DFU mode, installs the image from `public/firmware` (built by `scripts/build_onboarding.sh`) over WebUSB, and then talks to Atom's serial shell over WebSerial. For an Argon it saves your Wi-Fi network and accepts the claim code the board prints. A Xenon joins an Argon's Thread network and is claimed through it. The rest of this file covers the same steps by hand.
+
+On Linux, Chrome needs write access to the board's USB device: add a udev rule for vendor `2b04` (DFU mode) and `2fe3` (Atom).
 
 ## Flash
 
@@ -51,20 +57,25 @@ The board shows up as a USB serial port named "Atom" with a shell (`atom>`).
 
 ```text
 wifi set "<ssid>" <password>                  # Argon: saved and joined at every boot
-cloud set https://atom.raygen.dev <token>     # server URL and this device's token
+cloud set https://atom.raygen.dev             # prints a claim code; enter it under Add device
+cloud set https://atom.raygen.dev <token>     # or use a device token you created
 status
 atom nodes                                    # Argon: Xenons it relays
 atom mem                                      # heap and per-thread stack use
 ot state                                      # Thread role
 ```
 
-These are the SDK's serial commands, so `atom serial provision` works too. A Xenon only needs `cloud set <any url> <its device token>`; it uses the token through the gateway and ignores the URL.
+These are the SDK's serial commands, so `atom serial provision` works too. A board with no token asks to be claimed: the Argon over its own connection, a Xenon through its gateway (`node.claim`). While an Argon is adopting, it claims the Xenons that ask through it into its fleet with no code. A Xenon given a token ignores the URL and uses the token through the gateway.
 
 A sketch built with a fleet's `.provisioningKey()` provisions itself on first connect, as on the ESP32. The Argon posts its nRF52840 device ID to `POST /api/v1/provisions`; a Xenon with no token asks its gateway, which provisions it with the key over the gateway's own connection.
 
 ## Thread network
 
-Boards use the Thread network "atom" on channel 15, but no network key ships in the firmware: each board starts on a random key. The gateway's network becomes the site's network, and every node joins it with that key:
+Boards use the Thread network "atom" on channel 15, but no network key ships in the firmware: each board starts on a random key, and the gateway's network becomes the site's network.
+
+A new Xenon joins it through Thread commissioning. Press Add Xenons next to the Argon on the Add device page, or type `atom mesh adopt [seconds]` on the Argon. For that window the Argon accepts any joiner that knows the shared joining passphrase (`CONFIG_ATOM_MESH_PSKD`) and hands it the network key. A Xenon with no network retries joining every 20 seconds, so it joins within that time. `atom mesh leave` erases a board's network and restarts it, ready to join another gateway.
+
+To copy the key by hand instead:
 
 ```text
 atom mesh key                # on the Argon: prints the key
@@ -72,6 +83,8 @@ atom mesh join <32 hex>      # on each Xenon
 ```
 
 To pick the key yourself, run `atom mesh join <key>` on the Argon too. OpenThread keeps the dataset in flash, so this survives reboots and reflashing.
+
+The joining passphrase is the same in every build, so any Xenon in range can join while a window is open. The Argon would add it to your fleet, and it could watch node traffic. Keep adoption windows short and check the Xenons that appear.
 
 Treat the key like a password. Anyone who has it can answer gateway discovery and collect the device tokens that nodes send in `node.hello`, which travel unencrypted over the Thread link; Thread's own link encryption is the only protection.
 
