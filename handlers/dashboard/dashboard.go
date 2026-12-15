@@ -82,6 +82,33 @@ func Index(r *web.Request) *web.Response {
 	})
 }
 
+// Create is the Add device page: flash a board over USB, enter the code a
+// board shows, or add the boards waiting nearby.
+func Create(r *web.Request) *web.Response {
+	fleets, err := middleware.Scoped[models.Fleet](r).OrderBy("name").Pluck[string](r, "name")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	// Argons relay Xenons onto their Thread network.
+	gateways, err := middleware.Scoped[models.Device](r).WhereEq("platform", "argon").OrderBy("name").Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	adopters, err := middleware.Scoped[models.Device](r).WhereEq("online", true).OrderBy("name").Limit(20).Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("AddDevice", inertia.Props{
+		"fleets":   fleets,
+		"gateways": gateways,
+		"adopters": adopters,
+		"code":     r.URL.Query().Get("code"),
+	})
+}
+
 func Show(r *web.Request) *web.Response {
 	device, err := middleware.Scoped[models.Device](r).FromRoute(r, "device")
 	if err != nil {

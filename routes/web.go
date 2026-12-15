@@ -59,6 +59,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		user.Middleware(middleware.ResolveTeam{}).Group(func(team *routing.Router) {
 			team.Get("/", dashboard.Index).Name("dashboard")
+			team.Get("/devices/new", dashboard.Create).Name("devices.create")
 			team.Get("/devices/{device}", dashboard.Show).Name("devices.show")
 			team.Get("/dashboards", dashboardpages.Index).Name("dashboards")
 			team.Get("/dashboards/{dashboard}", dashboardpages.Show).Name("dashboards.show")

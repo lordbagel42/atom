@@ -6,6 +6,7 @@ import type {
     CreateLedgerInput,
     DeviceCommand,
     DeviceCommandRecord,
+    DeviceClaim,
     DeviceCommandStatus,
     DeviceVital,
     Ledger,
@@ -133,6 +134,23 @@ export async function updateDevice(deviceId: number, input: UpdateDeviceInput): 
         method: 'PATCH',
         body: JSON.stringify(input),
     });
+}
+
+export async function listNearbyClaims(): Promise<DeviceClaim[]> {
+    const response = await requestJson<{ claims: DeviceClaim[] }>('/api/v1/claims');
+    return response.claims;
+}
+
+export async function acceptClaim(input: { code: string; name?: string; fleet?: string }): Promise<Device> {
+    const response = await requestJson<{ device: Device }>('/api/v1/claim-acceptances', {
+        method: 'POST',
+        body: JSON.stringify(input),
+    });
+    return response.device;
+}
+
+export async function startAdoption(deviceId: number): Promise<{ adopting_until: string; sent: boolean }> {
+    return requestJson(`/api/v1/devices/${deviceId}/adoption`, { method: 'PUT' });
 }
 
 export async function deleteDevice(deviceId: number): Promise<void> {

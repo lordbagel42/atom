@@ -9,7 +9,7 @@
         "esModuleInterop": true,
         "skipLibCheck": true,
         "forceConsistentCasingInFileNames": true,
-        "types": ["vite/client", "node"],
+        "types": ["vite/client", "node", "w3c-web-usb", "w3c-web-serial"],
         "paths": {
             "@/*": ["./resources/js/*"]
         }

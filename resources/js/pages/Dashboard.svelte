@@ -25,7 +25,6 @@
     import ConfirmDialog, { type ConfirmRequest } from '@/components/ConfirmDialog.svelte';
     import EventStream from '@/components/EventStream.svelte';
     import PageHeader from '@/components/PageHeader.svelte';
-    import RegisterDeviceDialog from '@/components/RegisterDeviceDialog.svelte';
     import Status, { otaTone } from '@/components/Status.svelte';
     import UploadReleaseDialog from '@/components/UploadReleaseDialog.svelte';
     import AppShell, { type Section } from '@/layouts/AppShell.svelte';
@@ -67,7 +66,6 @@
     let onlineOnly = $state(false);
     let prefixFilter = $state('');
     let streamPaused = $state(false);
-    let registerOpen = $state(false);
     let uploadOpen = $state(false);
     let rolloutOnlineOnly = $state(true);
     let rolloutForce = $state(false);
@@ -223,13 +221,6 @@
         return `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
     }
 
-    function handleDeviceCreated(device: Device) {
-        if (!liveDevices.some((d) => d.id === device.id)) {
-            liveDevices = [device, ...liveDevices];
-        }
-        router.reload({ only: ['devices', 'stats', 'fleets'] });
-    }
-
     function handleReleaseUploaded(release: FirmwareRelease) {
         if (!liveReleases.some((r) => r.id === release.id)) {
             liveReleases = [release, ...liveReleases];
@@ -338,9 +329,10 @@
                 {/if}
             {/snippet}
             {#snippet actions()}
-                <Button data-variant="solid" onclick={() => (registerOpen = true)}>
-                    <PlusIcon aria-hidden="true" />
-                    Register device
+                <Button data-variant="solid">
+                    {#snippet render({ props })}
+                        <a {...props} href="/devices/new"><PlusIcon aria-hidden="true" />Add device</a>
+                    {/snippet}
                 </Button>
             {/snippet}
         </PageHeader>
@@ -349,12 +341,13 @@
             <div class="panel flex flex-col items-center px-6 py-20 text-center">
                 <p class="text-base font-medium">No devices yet</p>
                 <p class="mt-1 max-w-md text-fg-muted">
-                    Registering a device gives you a token. Flash the device with the PlatformIO firmware SDK and it
+                    Set up a Particle Argon or Xenon from the browser, or enter the code a board running Atom shows. It
                     shows up here with its variables, functions and events.
                 </p>
-                <Button data-variant="solid" class="mt-5" onclick={() => (registerOpen = true)}>
-                    <PlusIcon aria-hidden="true" />
-                    Register device
+                <Button data-variant="solid" class="mt-5">
+                    {#snippet render({ props })}
+                        <a {...props} href="/devices/new"><PlusIcon aria-hidden="true" />Add device</a>
+                    {/snippet}
                 </Button>
             </div>
         {:else}
@@ -699,7 +692,6 @@
     {/if}
 </AppShell>
 
-<RegisterDeviceDialog bind:open={registerOpen} fleets={availableFleets} onCreated={handleDeviceCreated} />
 
 <UploadReleaseDialog
     bind:open={uploadOpen}

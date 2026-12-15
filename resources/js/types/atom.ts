@@ -29,6 +29,10 @@ export type Device = {
     safe_mode: boolean;
     last_disconnect_reason: string;
     sleeping_until: string | null;
+    /** The address the device last connected from. */
+    last_ip: string;
+    /** Until then a gateway adds the boards that ask to be claimed through it to its fleet. */
+    adopting_until: string | null;
     tags: string[];
     created_at: string;
     updated_at: string;
@@ -463,6 +467,29 @@ export type ConnectorsProps = {
     tags: string[];
     apiTokens: ConnectorGrantToken[];
     canManage: boolean;
+};
+
+/** A board with no token waiting for someone to claim it with the code it shows. */
+export type DeviceClaim = {
+    id: number;
+    code: string;
+    hardware_id: string;
+    name: string;
+    platform: string;
+    firmware_version: string;
+    gateway_device_id: number | null;
+    expires_at: string;
+    created_at: string;
+};
+
+export type AddDeviceProps = {
+    fleets: string[];
+    /** The team's Argons, which relay Xenons. */
+    gateways: Device[];
+    /** The team's online devices, which can adopt the boards on their network. */
+    adopters: Device[];
+    /** A claim code from the link a board printed. */
+    code: string;
 };
 
 export type DashboardProps = {
