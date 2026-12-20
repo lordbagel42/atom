@@ -7,6 +7,29 @@ import { parseArgs } from '../src/args.js';
 import { runCli } from '../src/app.js';
 import { parseWaveSpec } from '../src/commands/rollout.js';
 import { parseTypedValue } from '../src/resolve.js';
+import type { SerialLink } from '../src/serialport.js';
+
+// A board's serial console that answers each command line through reply.
+function fakeBoard(reply: (line: string, print: (text: string) => void) => void) {
+  const listeners = new Set<(line: string) => void>();
+  const sent: string[] = [];
+  const print = (text: string) => setTimeout(() => text.split('\n').forEach((l) => listeners.forEach((fn) => fn(l))), 5);
+  const link: SerialLink = {
+    onLine(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    async send(line) {
+      sent.push(line);
+      reply(line, print);
+    },
+    close() {},
+  };
+  return { link, sent, print };
+}
+
+const statusBlock = (ssid: string) =>
+  ['--- Atom Status ---', `Wi-Fi SSID:  ${ssid}`, 'Wi-Fi State: DISCONNECTED', 'Server URL:  (unset)', 'Token:       (unset)', 'Cloud WS:    DISCONNECTED', '-----------------------'].join('\n');
 
 interface RecordedReq {
   method: string;
@@ -143,6 +166,7 @@ let tmpDir: string;
 let configPath: string;
 const recorded: RecordedReq[] = [];
 const wsSockets: ServerWebSocket<unknown>[] = [];
+let onClaimAccepted: (() => void) | null = null;
 let onWsOpenHook: ((ws: ServerWebSocket<unknown>) => void) | null = null;
 let onWsMessageHook:
   | ((ws: ServerWebSocket<unknown>, msg: Record<string, unknown>) => void)
@@ -238,6 +262,10 @@ beforeAll(async () => {
           { token: 'dos_from_browser_5678', team: { id: 3, name: 'Workshop' } },
           { status: 201 },
         );
+      }
+      if (req.method === 'POST' && url.pathname === '/api/v1/claim-acceptances') {
+        queueMicrotask(() => onClaimAccepted?.());
+        return Response.json({ device: sampleDevice }, { status: 201 });
       }
       if (req.method === 'GET' && url.pathname === '/api/version') {
         return Response.json({ laravel: '0.1.0-test' });
@@ -1165,7 +1193,9 @@ describe('CLI serial & virtual-device', () => {
     expect(list.code).toBe(0);
     expect(JSON.parse(list.stdout).ports).toEqual(['/dev/cu.usbserial-0001']);
 
-    let capturedCmd: string[] = [];
+    const legacy = fakeBoard((line, print) => {
+      if (line === 'status') print(statusBlock('MyNet'));
+    });
     const prov = await execCli(
       [
         'serial',
@@ -1175,27 +1205,49 @@ describe('CLI serial & virtual-device', () => {
         '--ssid',
         'MyNet',
         '--pass',
-        'secret123',
+        'secret 123',
         '--url',
         baseUrl,
         '--token',
         'dev_tok_1',
         '--json',
       ],
-      {
-        spawnImpl: async (cmd) => {
-          capturedCmd = cmd;
-          return { exitCode: 0, stdout: '[Atom] Saved Wi-Fi SSID: MyNet\n', stderr: '' };
-        },
-      },
+      { openSerialImpl: () => legacy.link },
     );
     expect(prov.code).toBe(0);
-    expect(capturedCmd[0]).toBe('python3');
-    expect(capturedCmd).toContain('wifi set MyNet secret123');
-    expect(capturedCmd).toContain(`cloud set ${baseUrl} dev_tok_1`);
-    expect(capturedCmd).toContain('status');
-    const provJson = JSON.parse(prov.stdout);
-    expect(provJson.provisioned).toBe(true);
+    expect(legacy.sent).toEqual(['wifi set MyNet secret 123', `cloud set ${baseUrl} dev_tok_1`, 'status']);
+    expect(JSON.parse(prov.stdout).provisioned).toBe(true);
+  });
+
+  it('claims a board over serial and adds it to the team', async () => {
+    const board = fakeBoard((line, print) => {
+      if (line === 'status') print(statusBlock('(unset)'));
+      if (line.startsWith('wifi set ')) {
+        print('[Atom] Wi-Fi connected: 10.0.0.9 (RSSI -48 dBm)\n[Atom] Claim this board with code BCDF-GHJK at https://a.test/devices/new');
+      }
+    });
+    onClaimAccepted = () => board.print('[Atom] Claimed as device 1. Connecting to Atom.');
+    try {
+      const res = await execCli(
+        ['serial', 'provision', '--ssid', 'Home Net', '--pass', 'pa ss', '--name', 'kitchen', '--fleet', 'lab', '--json'],
+        {
+          env: { ATOM_URL: baseUrl, ATOM_TOKEN: 'tok_admin' },
+          listSerialPortsImpl: async () => ['/dev/ttyUSB0'],
+          openSerialImpl: () => board.link,
+        },
+      );
+      expect(res.stderr).toBe('');
+      expect(res.code).toBe(0);
+      expect(board.sent).toEqual(['status', `cloud set ${baseUrl}`, 'wifi set "Home Net" pa ss']);
+      expect(recorded.find((r) => r.pathname === '/api/v1/claim-acceptances')?.body).toEqual({
+        code: 'BCDF-GHJK',
+        name: 'kitchen',
+        fleet: 'lab',
+      });
+      expect(JSON.parse(res.stdout)).toMatchObject({ provisioned: true, port: '/dev/ttyUSB0', device: { id: 1 } });
+    } finally {
+      onClaimAccepted = null;
+    }
   });
 
   it('connects a live virtual-device and responds to function.call frames', async () => {

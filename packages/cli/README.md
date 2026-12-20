@@ -169,11 +169,16 @@ atom ota build-and-flash cyd-desk \
 # Discover connected USB serial ports
 atom serial list
 
-# Provision an ESP32 running Atom over USB serial (115200 baud)
-atom serial provision \
-  --port /dev/cu.usbserial-0001 \
-  --ssid MyWiFi --pass MySecret \
-  --url http://192.168.1.50:8080 --token <device-token>
+# Set up a board running Atom over USB: picks the port (or asks which, when
+# there are several), scans for Wi-Fi, asks for a name and fleet, then claims
+# the board for your team and waits for it to come online.
+atom serial provision
+
+# The same without questions, for scripts
+atom serial provision --port /dev/cu.usbserial-0001 --ssid MyWiFi --pass MySecret --name desk --fleet lab
+
+# Write a device token you already have instead of claiming the board
+atom serial provision --port /dev/cu.usbserial-0001 --ssid MyWiFi --pass MySecret --token <device-token>
 
 # Open serial monitor (uses PlatformIO or screen)
 atom serial monitor --port /dev/cu.usbserial-0001 --baud 115200

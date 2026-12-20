@@ -45,6 +45,7 @@ export interface RunCliOptions {
   signal?: AbortSignal;
   spawnImpl?: CommandContext['spawnImpl'];
   listSerialPortsImpl?: CommandContext['listSerialPortsImpl'];
+  openSerialImpl?: CommandContext['openSerialImpl'];
 }
 
 export async function runCli(
@@ -102,6 +103,7 @@ export async function runCli(
     signal: opts.signal,
     spawnImpl: opts.spawnImpl,
     listSerialPortsImpl: opts.listSerialPortsImpl,
+    openSerialImpl: opts.openSerialImpl,
     requireClient: () =>
       createClientFromContext({
         config,

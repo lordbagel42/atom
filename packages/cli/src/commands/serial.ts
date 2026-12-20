@@ -1,29 +1,9 @@
-import { readdir } from 'node:fs/promises';
 import { Atom, type VirtualDeviceFunctionHandler } from '@atom/sdk';
 import { getFlag, getFlags } from '../args.js';
 import type { CommandContext } from '../context.js';
 import { parseTypedValue } from '../resolve.js';
-
-const SERIAL_PORT_PATTERNS = [
-  /^cu\.usbserial/i,
-  /^cu\.usbmodem/i,
-  /^cu\.SLAB_USBtoUART/i,
-  /^cu\.wchusbserial/i,
-  /^ttyUSB\d+$/,
-  /^ttyACM\d+$/,
-];
-
-export async function listSerialPorts(): Promise<string[]> {
-  try {
-    const entries = await readdir('/dev');
-    return entries
-      .filter((name) => SERIAL_PORT_PATTERNS.some((re) => re.test(name)))
-      .sort()
-      .map((name) => `/dev/${name}`);
-  } catch {
-    return [];
-  }
-}
+import { listSerialPorts } from '../serialport.js';
+import { runSerialProvision } from './provision.js';
 
 async function defaultSpawn(
   cmd: string[],
@@ -44,42 +24,6 @@ async function defaultSpawn(
     proc.exited,
   ]);
   return { exitCode, stdout, stderr };
-}
-
-function buildProvisionPythonScript(): string {
-  return [
-    'import os, sys, time, select, termios',
-    'port = sys.argv[1]',
-    'baud_int = int(sys.argv[2])',
-    'cmds = sys.argv[3:]',
-    'baud_const = getattr(termios, f"B{baud_int}", termios.B115200)',
-    'fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)',
-    'try:',
-    '    attrs = termios.tcgetattr(fd)',
-    '    attrs[0] = 0',
-    '    attrs[1] = 0',
-    '    attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL',
-    '    attrs[3] = 0',
-    '    attrs[4] = baud_const',
-    '    attrs[5] = baud_const',
-    '    termios.tcsetattr(fd, termios.TCSANOW, attrs)',
-    '    time.sleep(0.25)',
-    '    for cmd in cmds:',
-    '        os.write(fd, (cmd + "\\r\\n").encode("utf-8"))',
-    '        time.sleep(0.3)',
-    '    deadline = time.time() + 1.0',
-    '    out = bytearray()',
-    '    while time.time() < deadline:',
-    '        r, _, _ = select.select([fd], [], [], 0.15)',
-    '        if r:',
-    '            chunk = os.read(fd, 4096)',
-    '            if not chunk:',
-    '                break',
-    '            out.extend(chunk)',
-    '    sys.stdout.write(out.decode("utf-8", errors="replace"))',
-    'finally:',
-    '    os.close(fd)',
-  ].join('\n');
 }
 
 export async function runSerialCommand(ctx: CommandContext): Promise<number> {
@@ -105,71 +49,7 @@ export async function runSerialCommand(ctx: CommandContext): Promise<number> {
   }
 
   if (sub === 'provision') {
-    const port = getFlag(ctx.args, 'port');
-    if (!port) {
-      throw new Error(
-        'Usage: atom serial provision --port <port> [--ssid <ssid>] [--pass <pass>] [--url <url>] [--token <tok>] [--baud 115200]',
-      );
-    }
-
-    const ssid = getFlag(ctx.args, 'ssid');
-    const pass = getFlag(ctx.args, 'pass', 'password') ?? '';
-    const url = getFlag(ctx.args, 'url');
-    const token = getFlag(ctx.args, 'token');
-    const baud = getFlag(ctx.args, 'baud') ?? '115200';
-
-    const commands: string[] = [];
-    if (ssid) {
-      commands.push(`wifi set ${ssid} ${pass}`.trimEnd());
-    }
-    if (url || token) {
-      const effectiveUrl = (url ?? ctx.config.url).replace(/\/+$/, '');
-      if (!token) {
-        throw new Error(
-          'When provisioning cloud settings, both --url and --token are required (or pass --token to use configured URL).',
-        );
-      }
-      commands.push(`cloud set ${effectiveUrl} ${token}`);
-    }
-    if (commands.length === 0) {
-      throw new Error(
-        'Nothing to provision. Provide --ssid [--pass] and/or --url --token.',
-      );
-    }
-    commands.push('status');
-
-    const pyScript = buildProvisionPythonScript();
-    const res = await spawnFn(['python3', '-c', pyScript, port, baud, ...commands]);
-    if (res.exitCode !== 0) {
-      throw new Error(
-        `Serial provision failed on ${port} (exit ${res.exitCode}): ${res.stderr.trim() || 'unknown error'}`,
-      );
-    }
-
-    if (ctx.json) {
-      ctx.printJson({
-        provisioned: true,
-        port,
-        baud: Number(baud),
-        commands_sent: commands.map((c) =>
-          c.startsWith('cloud set ')
-            ? 'cloud set <url> <redacted>'
-            : c.startsWith('wifi set ')
-              ? `wifi set ${ssid} <redacted>`
-              : c,
-        ),
-        output: res.stdout,
-      });
-      return 0;
-    }
-
-    ctx.stdout(
-      `${s.green('✓')} Provisioned device on ${s.cyan(port)} @ ${baud} baud\n`,
-    );
-    if (res.stdout.trim()) {
-      ctx.stdout(`${s.dim(res.stdout.trim())}\n`);
-    }
-    return 0;
+    return await runSerialProvision(ctx);
   }
 
   if (sub === 'monitor') {

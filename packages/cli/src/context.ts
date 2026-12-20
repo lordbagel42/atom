@@ -2,6 +2,7 @@ import { Atom, type WebSocketConstructor } from '@atom/sdk';
 import type { ParsedArgs } from './args.js';
 import type { ResolvedConfig } from './config.js';
 import type { Style } from './format.js';
+import type { SerialLink } from './serialport.js';
 
 export interface CommandContext {
   args: ParsedArgs;
@@ -22,6 +23,8 @@ export interface CommandContext {
   ) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
   /** Override serial port listing in tests */
   listSerialPortsImpl?: () => Promise<string[]>;
+  /** Override opening a serial port in tests */
+  openSerialImpl?: (path: string, baud: number) => SerialLink;
   requireClient(): Atom;
   printJson(data: unknown): void;
 }
