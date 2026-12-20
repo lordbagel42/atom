@@ -8,6 +8,7 @@ export type {
   FirmwareLockResult,
   Fleet,
   FleetFirmwareResult,
+  AcceptClaimInput,
   ProvisionInput,
   ProvisionResult,
   UpdateFleetInput,

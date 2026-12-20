@@ -9,6 +9,7 @@ import type {
   FleetFirmwareResult,
   ProvisionInput,
   ProvisionResult,
+  AcceptClaimInput,
   UpdateFleetInput,
   ApplyOtaResult,
   CallFunctionOptions,
@@ -260,6 +261,8 @@ export class Atom {
     deny: (id: number | string) => Promise<Device>;
     /** Register this device with a fleet's provisioning key; construct the client with that key as its token. */
     provision: (input: ProvisionInput) => Promise<ProvisionResult>;
+    /** Add a board that is waiting with a claim code to this team. */
+    acceptClaim: (input: AcceptClaimInput) => Promise<Device>;
   };
 
   /** Groups of devices that share released firmware, like Particle products. */
@@ -523,6 +526,10 @@ export class Atom {
       },
       provision: async (input: ProvisionInput): Promise<ProvisionResult> => {
         return await this.request<ProvisionResult>('POST', '/api/v1/provisions', input);
+      },
+      acceptClaim: async (input: AcceptClaimInput): Promise<Device> => {
+        const res = await this.request<{ device: Device }>('POST', '/api/v1/claim-acceptances', input);
+        return res.device;
       },
     };
 

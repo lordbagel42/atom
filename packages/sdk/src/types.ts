@@ -1024,6 +1024,13 @@ export interface ProvisionInput {
   firmware_version?: string;
 }
 
+export interface AcceptClaimInput {
+  /** The code a board without a token prints while it waits, such as `BCDF-GHJK`. */
+  code: string;
+  name?: string;
+  fleet?: string;
+}
+
 export interface ProvisionResult {
   device: Device;
   /** The device token to connect with. */
