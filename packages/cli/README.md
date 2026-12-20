@@ -11,7 +11,7 @@ curl -fsSL https://atom.raygen.dev/cli/install.sh | sh
 atom login
 ```
 
-The installer puts `atom` in `~/.local/bin` (`ATOM_INSTALL_DIR` changes that). Before every command, an installed `atom` checks the HTTPS server it is configured for (config file or `ATOM_URL`, not a one-off `--url`) and replaces itself with the server's build when they differ, then runs the command on the new build. Set `ATOM_NO_UPDATE=1` to skip the check, or run `atom update` to update without running anything else.
+The installer puts `atom` in `~/.local/bin` (`ATOM_INSTALL_DIR` changes that). While a command runs, an installed `atom` checks the HTTPS server it is configured for (config file or `ATOM_URL`, not a one-off `--url`), at most once a minute, and replaces itself with the server's build when they differ. It downloads only the parts of the binary that changed, usually well under 1 MB, says so when it updates, and the next command runs the new build. Set `ATOM_NO_UPDATE=1` to skip the check, or run `atom update` to update without running anything else.
 
 ## Development
 

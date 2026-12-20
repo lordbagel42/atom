@@ -2,7 +2,7 @@ import { hostname } from 'node:os';
 import { getFlag, hasFlag } from '../args.js';
 import { maskToken, writeConfig } from '../config.js';
 import type { CommandContext } from '../context.js';
-import { CLI_BUILD, update } from '../update.js';
+import { CLI_BUILD, progressLine, update } from '../update.js';
 
 export async function runConfigCommand(ctx: CommandContext): Promise<number> {
   const sub = ctx.args.positionals[1] ?? 'show';
@@ -199,17 +199,22 @@ export async function runUpdateCommand(ctx: CommandContext): Promise<number> {
     );
   }
 
+  const tty = ctx.isTTY && !ctx.json;
   const result = await update({
     url: ctx.config.url,
     current: CLI_BUILD,
     execPath: process.execPath,
     fetchImpl: ctx.fetchImpl,
+    ...(ctx.json ? {} : { onProgress: progressLine(ctx.stderr, tty) }),
   });
 
   if (ctx.json) {
     ctx.printJson(result);
   } else if (result.status === 'updated') {
-    ctx.stdout(`${ctx.style.green('✓')} Updated atom to build ${result.to}\n`);
+    if (tty) ctx.stderr('\r\x1b[2K');
+    ctx.stdout(
+      `${ctx.style.green('✓')} Updated atom to build ${result.to} (${(result.downloaded / 1_000_000).toFixed(1)} MB downloaded)\n`,
+    );
   } else {
     ctx.stdout(`atom is up to date (build ${result.build})\n`);
   }

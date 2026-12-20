@@ -15,7 +15,7 @@ export function formatMainHelp(s: Style): string {
         `  ${s.green('config path')}                                Print config file path`,
         `  ${s.green('login')} [--url <url>] [--no-browser]         Sign in by approving a code in the browser`,
         `  ${s.green('login')} --token <tok>                        Save a token from Team settings → API tokens`,
-        `  ${s.green('update')}                                     Update now (atom also updates itself on every run)`,
+        `  ${s.green('update')}                                     Update now (atom also updates itself in the background)`,
         `  ${s.green('status')}                                     Server version, fleet counts & recent releases`,
         `  ${s.green('tokens')} list|create|delete                  Manage API tokens`,
         `  ${s.green('tokens create')} <name> --scope fleet|provision --fleet <f>`,
