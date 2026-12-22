@@ -5,5 +5,5 @@ services:
   mcp:
     command: node server.ts
     env:
-      # observe's port on this Box (observe/.amp/box.yaml); OBSERVE_MCP_TOKEN is a deployment secret.
+      # observe's port on this host (observe/.amp/box.yaml); OBSERVE_MCP_TOKEN is a deployment secret.
       OBSERVE_URL: "http://127.0.0.1:3001"

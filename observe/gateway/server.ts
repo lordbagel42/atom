@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 /**
  * The Observe MCP server: agents such as b read Atom's traces, logs, error groups, devices and metrics here.
  * Observe itself is a private deployment that API clients can't reach, so this public one checks a bearer token
- * (OBSERVE_MCP_TOKEN) and calls Observe's API on the same Box (OBSERVE_URL). It keeps agents to the limits the
+ * (OBSERVE_MCP_TOKEN) and calls Observe's API on the same host (OBSERVE_URL). It keeps agents to the limits the
  * contract with b sets: list pages of 200 rows by default, read-only SQL of at most 2,000 rows over at most 30 days,
  * and 20 seconds per query.
  */

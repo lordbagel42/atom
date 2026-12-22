@@ -8,5 +8,5 @@ services:
   collector:
     command: ./otelcol-contrib --config config.yaml
     env:
-      # observe's OTLP port on this Box (observe/.amp/box.yaml).
+      # observe's OTLP port on this host (observe/.amp/box.yaml).
       OBSERVE_INGEST_PORT: "14318"

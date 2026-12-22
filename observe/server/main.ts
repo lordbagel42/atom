@@ -9,7 +9,7 @@ import { dbPath, prune, saveLogs, savePoints, saveSpans, transaction } from "./s
 
 /**
  * Observe: stores Atom's telemetry (the server and every device) in SQLite and serves the page that shows it.
- * - PORT (the deployment's, behind the Box's private URL): the page and its /api.
+ * - PORT (the deployment's, behind Cloudflare Access): the page and its /api.
  * - INGEST_PORT on 127.0.0.1: OTLP/HTTP JSON from the collector, which has already checked the sender's token.
  */
 const port = Number(process.env.PORT ?? 3002);
