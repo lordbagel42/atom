@@ -1,0 +1,8 @@
+/* MCUboot itself, at 0xF4000 where the Particle bootloader was. */
+#include "../mcuboot_layout.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};

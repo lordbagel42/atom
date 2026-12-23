@@ -84,6 +84,12 @@ atom mesh join <32 hex>      # on each Xenon
 
 To pick the key yourself, run `atom mesh join <key>` on the Argon too. OpenThread keeps the dataset in flash, so this survives reboots and reflashing.
 
+To join a network someone else runs, such as Home Assistant's, give the board that network's whole operational dataset. Home Assistant shows it as a hex string in its Thread settings:
+
+```text
+atom mesh dataset <hex>
+```
+
 The joining passphrase is the same in every build, so any Xenon in range can join while a window is open. The Argon would add it to your fleet, and it could watch node traffic. Keep adoption windows short and check the Xenons that appear.
 
 Treat the key like a password. Anyone who has it can answer gateway discovery and collect the device tokens that nodes send in `node.hello`, which travel unencrypted over the Thread link; Thread's own link encryption is the only protection.
@@ -93,6 +99,26 @@ Treat the key like a password. Anyone who has it can answer gateway discovery an
 Deploy a release for platform `argon` or `xenon` as for any board. The board downloads the image over its Atom connection into external flash at 0x289000, where Device OS stages its own updates, and keeps the image it is replacing at 0x33D000. To install, it writes slot 1 of the Particle bootloader's update table, which lives in `/sys/dct.bin` on Device OS's LittleFS v1 filesystem in the first 2 MB of external flash, and restarts. The bootloader checks the image's platform, address and CRC before it erases anything, then copies it to 0x30000. The [SDK README](../sdk/README.md#ota-updates) covers update policies, confirmation and fallback.
 
 The filesystem code (`src/ota/littlefs1`, Particle's LittleFS fork) only writes inside that one update, and refuses to touch a filesystem that does not look like the one the bootloader mounts. `atom ota` on the serial console shows the bootloader slots and the staged, running and saved images without writing anything. If a copy is interrupted by a power cut, the board stays in DFU mode, and `dfu-util` recovers it as in [Flash](#flash).
+
+## Matter (in progress)
+
+A Xenon can also be a Matter light that Apple Home, Google Home or Home Assistant pair over Bluetooth and control over Thread, while Atom keeps provisioning, updating and watching it. Matter needs more flash than the Particle bootloader leaves, so these images run under MCUboot instead, which replaces the Particle bootloader at 0xF4000 and gives the app 904 KB from 0x1000 (`mcuboot_layout.dtsi`). Nothing here has run on a board yet, and boards cannot be moved to MCUboot yet.
+
+The build needs nRF Connect SDK 3.4 (Nordic's Zephyr, with the Matter SDK) instead of upstream Zephyr:
+
+```sh
+west build -b particle_xenon -d build/xenon-matter firmware/atom-nrf -- \
+  -DATOM_BOOTLOADER=mcuboot -DEXTRA_CONF_FILE=matter.conf
+west build -b particle_xenon -d build/mcuboot bootloader/mcuboot/boot/zephyr -- \
+  -DEXTRA_CONF_FILE=$PWD/firmware/atom-nrf/mcuboot/mcuboot.conf \
+  -DEXTRA_DTC_OVERLAY_FILE=$PWD/firmware/atom-nrf/mcuboot/mcuboot.overlay
+```
+
+The default Matter sketch, `sketch/matter_light.cpp`, is a dimmable light on D7 whose state follows Matter and Atom both ways through `MatterLight` (`src/matter/AtomMatter.h`). It reports `matter.paired`, `matter.code` (the manual pairing code) and `matter.qr` as variables. Pairing gives the Xenon your home's Thread network, so the Argon that relays it to Atom must join the same network with `atom mesh dataset`.
+
+Under MCUboot, Atom deploys `zephyr.signed.bin` the same way it deploys the Particle images: the download lands in MCUboot's update slot (external flash at 0x289000), MCUboot test-swaps it in, and the new image confirms itself once it reaches board init. A crash before then makes MCUboot swap back; after that, Atom's own fallback asks MCUboot to swap the previous image back for good. `atom ota` shows MCUboot's next swap and both slots. Images are signed with MCUboot's development key for now.
+
+The images use Matter's test vendor ID and example attestation certificate. Apple Home adds them with an "Uncertified Accessory" warning; Home Assistant needs Enable test-net DCL in its Matter Server app.
 
 ## Limits
 

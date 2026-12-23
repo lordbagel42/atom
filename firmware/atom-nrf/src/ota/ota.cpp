@@ -1,16 +1,24 @@
 /*
- * The Atom SDK's staged updates (AtomOTA) on the Argon and Xenon, through
- * the Particle bootloader. The image arrives in ota.data frames over the
- * board's own Atom connection (a Xenon has no other way out), lands in the
- * external flash where Device OS stages its own updates, and is checked the
- * way the bootloader will check it. Installing keeps a copy of the running
- * image next to it, then queues the new one in the bootloader's DCT slot
- * (particle_dct.h) and restarts; the bootloader copies it into place. A
- * fallback queues the copy the same way.
+ * The Atom SDK's staged updates (AtomOTA) on the Argon and Xenon. The image
+ * arrives in ota.data frames over the board's own Atom connection (a Xenon
+ * has no other way out), lands in external flash at 0x289000, where Device
+ * OS stages its own updates, and is checked the way the bootloader will
+ * check it.
  *
- * External flash: 0x000000 Device OS filesystem (the DCT), 0x200000 Device
- * OS's factory and reserved areas, 0x289000 the new image, 0x33D000 the
- * previous image. Both slots hold a whole 720 KB application.
+ * Under the Particle bootloader, installing keeps a copy of the running
+ * image next to the new one, then queues the new one in the bootloader's DCT
+ * slot (particle_dct.h) and restarts; the bootloader copies it into place. A
+ * fallback queues the copy the same way. External flash: 0x000000 Device OS
+ * filesystem (the DCT), 0x200000 Device OS's factory and reserved areas,
+ * 0x289000 the new image, 0x33D000 the previous image. Both slots hold a
+ * whole 720 KB application.
+ *
+ * Under MCUboot (mcuboot_layout.dtsi), 0x289000 is MCUboot's update slot.
+ * Installing asks MCUboot for a test swap, which leaves the running image in
+ * the update slot; the new image confirms itself with MCUboot once it boots
+ * as far as board init, so an image that crashes before then is swapped back
+ * by MCUboot alone. After that Atom's own checks below decide, and a
+ * fallback asks MCUboot to swap the previous image back for good.
  */
 #include <AtomOTA.h>
 
@@ -37,23 +45,58 @@
 
 #include "AtomJson.h"
 #include "link.h"
+
+/* MCUboot images: on an MCUboot board, or one the installer moves to MCUboot. */
+#if defined(CONFIG_BOOTLOADER_MCUBOOT) || defined(CONFIG_ATOM_INSTALL_MCUBOOT)
+#define ATOM_MCUBOOT_IMAGES 1
+#endif
+
+#include <zephyr/devicetree.h>
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
+#include <zephyr/dfu/mcuboot.h>
+#else
 #include "particle_dct.h"
+#ifdef CONFIG_ATOM_INSTALL_MCUBOOT
+#include "install_mcuboot.h"
+#endif
 
 extern "C" {
 #include "particle.h"
 }
+#endif
 
 LOG_MODULE_REGISTER(atom_ota, LOG_LEVEL_INF);
 
 namespace atom {
 namespace {
 
-constexpr uint32_t kAppStart = 0x30000;
+constexpr uint32_t kSector = 4096;
+#ifdef ATOM_MCUBOOT_IMAGES
+constexpr uint32_t kSlotNew = DT_REG_ADDR(DT_NODELABEL(slot1_partition));
+constexpr uint32_t kSlotSize = DT_REG_SIZE(DT_NODELABEL(slot1_partition));
+/* MCUboot's trailer (its magic and swap flags) ends the slot. */
+constexpr uint32_t kTrailer = 3 * kSector;
+constexpr uint32_t kMaxImage = kSlotSize - kTrailer;
+/* A swap leaves the image it replaced in the update slot. The installer
+ * keeps nothing to go back to, so a fallback finds no image there. */
+constexpr uint32_t kSlotPrevious = kSlotNew;
+#else
 constexpr uint32_t kMaxImage = 0xB4000; /* 0x30000-0xE4000, below the settings */
 constexpr uint32_t kSlotNew = 0x289000; /* Device OS's own OTA staging address */
 constexpr uint32_t kSlotPrevious = kSlotNew + kMaxImage;
-constexpr uint32_t kSector = 4096;
+#endif
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
+constexpr uint32_t kAppStart = DT_REG_ADDR(DT_NODELABEL(slot0_partition));
+constexpr const char *kNotInstalled = "MCUboot did not install the new image, or swapped it back";
+#else
+constexpr uint32_t kAppStart = 0x30000;
 constexpr uint32_t kInfoOffset = 0x200; /* module_info_t, after the vectors */
+#ifdef CONFIG_ATOM_INSTALL_MCUBOOT
+constexpr const char *kNotInstalled = "MCUboot did not start the new image";
+#else
+constexpr const char *kNotInstalled = "the bootloader did not install the new image";
+#endif
+#endif
 
 /* A chunk's base64 must fit the boards' 2 KB frame buffers, wrapped in a
  * node.frame on its way through a gateway. */
@@ -169,76 +212,6 @@ void save_rollback_report(int64_t deployment, const std::string &reason)
 
 /* --- images --- */
 
-struct ImageInfo {
-	uint32_t start;
-	uint32_t end;
-	uint8_t reserved;
-	uint8_t flags;
-	uint16_t version;
-	uint16_t platform;
-	uint8_t function;
-	uint8_t index;
-};
-
-/* The running image's size (with its CRC) and CRC, which identifies it. */
-uint32_t running_size()
-{
-	const auto *info = reinterpret_cast<const ImageInfo *>(kAppStart + kInfoOffset);
-	return info->end - kAppStart + 4;
-}
-
-uint32_t running_crc()
-{
-	return sys_get_be32(reinterpret_cast<const uint8_t *>(kAppStart + running_size() - 4));
-}
-
-uint32_t stored_crc(uint32_t slot, uint32_t size)
-{
-	uint8_t crc[4];
-	return flash_read(ext, slot + size - 4, crc, sizeof(crc)) ? 0 : sys_get_be32(crc);
-}
-
-/* What the bootloader checks before it erases anything, so it never
- * refuses an image this passed: platform, start address, function and the
- * CRC over the image. */
-bool check_image(uint32_t slot, uint32_t size, std::string &error)
-{
-	if (size < kInfoOffset + sizeof(ImageInfo) + 4 || size > kMaxImage) {
-		error = "image size " + std::to_string(size) + " does not fit the application area";
-		return false;
-	}
-	ImageInfo info;
-	if (flash_read(ext, slot + kInfoOffset, &info, sizeof(info))) {
-		error = "cannot read external flash";
-		return false;
-	}
-	if (info.platform != PARTICLE_PLATFORM_ID) {
-		error = "image is for Particle platform " + std::to_string(info.platform) +
-			", this board is " + std::to_string(PARTICLE_PLATFORM_ID);
-		return false;
-	}
-	if (info.start != kAppStart || info.end - info.start + 4 != size || info.function != 3 ||
-	    info.flags != 0) {
-		error = "not an Atom image for the Particle bootloader";
-		return false;
-	}
-	uint8_t buf[256];
-	uint32_t crc = 0;
-	for (uint32_t off = 0; off < size - 4; off += sizeof(buf)) {
-		const uint32_t n = std::min<uint32_t>(sizeof(buf), size - 4 - off);
-		if (flash_read(ext, slot + off, buf, n)) {
-			error = "cannot read external flash";
-			return false;
-		}
-		crc = crc32_ieee_update(crc, buf, n);
-	}
-	if (crc != stored_crc(slot, size)) {
-		error = "image CRC does not match";
-		return false;
-	}
-	return true;
-}
-
 std::string sha256_hex(const uint8_t digest[32])
 {
 	static const char kHex[] = "0123456789abcdef";
@@ -279,6 +252,230 @@ std::string lower(std::string s)
 	return s;
 }
 
+#ifdef ATOM_MCUBOOT_IMAGES
+
+struct ImageHeader {
+	uint32_t magic;
+	uint32_t load_addr;
+	uint16_t hdr_size;
+	uint16_t protect_tlv_size;
+	uint32_t img_size;
+	uint32_t flags;
+	uint8_t major;
+	uint8_t minor;
+	uint16_t revision;
+	uint32_t build;
+	uint32_t pad;
+};
+constexpr uint32_t kImageMagic = 0x96f3b83d;
+constexpr uint32_t kImageRomFixed = 0x100;
+constexpr uint16_t kTlvInfoMagic = 0x6907;
+constexpr uint32_t kSlot0 = DT_REG_ADDR(DT_NODELABEL(slot0_partition));
+
+/* The image's length through its signature TLVs, or 0 when there is no
+ * MCUboot image. */
+template <typename Read> uint32_t image_length(Read read)
+{
+	ImageHeader h;
+	uint16_t info[2]; /* magic, length of the TLVs including this */
+	if (read(0, &h, sizeof(h)) || h.magic != kImageMagic) {
+		return 0;
+	}
+	const uint32_t tlvs = h.hdr_size + h.img_size + h.protect_tlv_size;
+	if (tlvs > kMaxImage || read(tlvs, info, sizeof(info)) || info[0] != kTlvInfoMagic) {
+		return 0;
+	}
+	return tlvs + info[1];
+}
+
+uint32_t slot_length(uint32_t slot)
+{
+	return image_length(
+		[slot](uint32_t off, void *buf, size_t n) { return flash_read(ext, slot + off, buf, n); });
+}
+
+uint32_t image_crc(uint32_t slot, uint32_t size)
+{
+	uint8_t buf[256];
+	uint32_t crc = 0;
+	for (uint32_t off = 0; off < size; off += sizeof(buf)) {
+		const uint32_t n = std::min<uint32_t>(sizeof(buf), size - off);
+		if (flash_read(ext, slot + off, buf, n)) {
+			return 0;
+		}
+		crc = crc32_ieee_update(crc, buf, n);
+	}
+	return crc;
+}
+
+/* MCUboot checks the signature itself and leaves an image it refuses where
+ * it is, which atom_ota_boot() reports. */
+bool check_image(uint32_t slot, uint32_t size, std::string &error)
+{
+	if (size > kMaxImage) {
+		error = "image size " + std::to_string(size) + " does not fit the update slot";
+		return false;
+	}
+	const uint32_t length = slot_length(slot);
+	if (length == 0 || length > size) {
+		error = "not a signed MCUboot image";
+		return false;
+	}
+	/* imgtool --rom-fixed (mcuboot.conf): an image for another layout
+	 * would boot into the wrong addresses. */
+	ImageHeader h;
+	if (flash_read(ext, slot, &h, sizeof(h)) || !(h.flags & kImageRomFixed) ||
+	    h.load_addr != kSlot0) {
+		error = "image is not built for this board's slot 0";
+		return false;
+	}
+	return true;
+}
+
+#else
+
+struct ImageInfo {
+	uint32_t start;
+	uint32_t end;
+	uint8_t reserved;
+	uint8_t flags;
+	uint16_t version;
+	uint16_t platform;
+	uint8_t function;
+	uint8_t index;
+};
+
+uint32_t image_crc(uint32_t slot, uint32_t size)
+{
+	uint8_t crc[4];
+	return flash_read(ext, slot + size - 4, crc, sizeof(crc)) ? 0 : sys_get_be32(crc);
+}
+
+/* What the bootloader checks before it erases anything, so it never
+ * refuses an image this passed: platform, start address, function and the
+ * CRC over the image. */
+bool check_image(uint32_t slot, uint32_t size, std::string &error)
+{
+	if (size < kInfoOffset + sizeof(ImageInfo) + 4 || size > kMaxImage) {
+		error = "image size " + std::to_string(size) + " does not fit the application area";
+		return false;
+	}
+	ImageInfo info;
+	if (flash_read(ext, slot + kInfoOffset, &info, sizeof(info))) {
+		error = "cannot read external flash";
+		return false;
+	}
+	if (info.platform != PARTICLE_PLATFORM_ID) {
+		error = "image is for Particle platform " + std::to_string(info.platform) +
+			", this board is " + std::to_string(PARTICLE_PLATFORM_ID);
+		return false;
+	}
+	if (info.start != kAppStart || info.end - info.start + 4 != size || info.function != 3 ||
+	    info.flags != 0) {
+		error = "not an Atom image for the Particle bootloader";
+		return false;
+	}
+	uint8_t buf[256];
+	uint32_t crc = 0;
+	for (uint32_t off = 0; off < size - 4; off += sizeof(buf)) {
+		const uint32_t n = std::min<uint32_t>(sizeof(buf), size - 4 - off);
+		if (flash_read(ext, slot + off, buf, n)) {
+			error = "cannot read external flash";
+			return false;
+		}
+		crc = crc32_ieee_update(crc, buf, n);
+	}
+	if (crc != image_crc(slot, size)) {
+		error = "image CRC does not match";
+		return false;
+	}
+	return true;
+}
+
+#endif
+
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
+
+/* The running image's length and CRC, which identifies it. */
+uint32_t running_size()
+{
+	return image_length([](uint32_t off, void *buf, size_t n) {
+		memcpy(buf, reinterpret_cast<const void *>(kAppStart + off), n);
+		return 0;
+	});
+}
+
+uint32_t running_crc()
+{
+	return crc32_ieee(reinterpret_cast<const uint8_t *>(kAppStart), running_size());
+}
+
+/* The swap keeps the running image in the update slot. */
+bool keep_running_image(std::string &)
+{
+	return true;
+}
+
+/* A test swap reverts unless the new image confirms itself; a permanent
+ * one stays. */
+bool queue_image(uint32_t, uint32_t, bool test, std::string &error)
+{
+	int err = flash_erase(ext, kSlotNew + kSlotSize - kTrailer, kTrailer);
+	if (!err) {
+		err = boot_request_upgrade(test ? BOOT_UPGRADE_TEST : BOOT_UPGRADE_PERMANENT);
+	}
+	error = "cannot request the swap from MCUboot (" + std::to_string(err) + ")";
+	return err == 0;
+}
+#else
+
+#ifdef ATOM_MCUBOOT_IMAGES
+struct ImageInfo {
+	uint32_t start;
+	uint32_t end;
+	uint8_t reserved;
+	uint8_t flags;
+	uint16_t version;
+	uint16_t platform;
+	uint8_t function;
+	uint8_t index;
+};
+
+#endif
+
+/* The running image's size (with its CRC) and CRC, which identifies it. */
+uint32_t running_size()
+{
+	const auto *info = reinterpret_cast<const ImageInfo *>(kAppStart + kInfoOffset);
+	return info->end - kAppStart + 4;
+}
+
+uint32_t running_crc()
+{
+	return sys_get_be32(reinterpret_cast<const uint8_t *>(kAppStart + running_size() - 4));
+}
+
+#ifdef CONFIG_ATOM_INSTALL_MCUBOOT
+
+/* Nothing to keep: the swap replaces the Particle bootloader for good. */
+bool keep_running_image(std::string &)
+{
+	return true;
+}
+
+/* Installing replaces the bootloader and restarts; a fallback has nothing
+ * to go back to. */
+bool queue_image(uint32_t, uint32_t size, bool test, std::string &error)
+{
+	if (!test) {
+		error = "no previous image after moving to MCUboot";
+		return false;
+	}
+	return install_mcuboot(size, error);
+}
+
+#else
+
 /* Copies the running image into the previous-image slot, unless it is
  * already there. Takes about 10 s when it copies. */
 bool keep_running_image(std::string &error)
@@ -289,7 +486,7 @@ bool keep_running_image(std::string &error)
 		return false;
 	}
 	std::string ignored;
-	if (stored_crc(kSlotPrevious, size) == running_crc() &&
+	if (image_crc(kSlotPrevious, size) == running_crc() &&
 	    check_image(kSlotPrevious, size, ignored)) {
 		return true;
 	}
@@ -323,6 +520,16 @@ bool queued(uint32_t source, uint32_t length)
 	       slots[1].source == source && slots[1].length == length;
 }
 
+bool queue_image(uint32_t slot, uint32_t size, bool, std::string &error)
+{
+	int err = particle_dct::queue_update(slot, size);
+	error = "cannot queue the update with the bootloader (" + std::to_string(err) + ")";
+	return !err || queued(slot, size);
+}
+
+#endif
+#endif
+
 /* --- boot state, settled in board init before the sketch runs --- */
 
 bool unconfirmed;
@@ -338,7 +545,7 @@ bool fall_back(const std::string &reason)
 	load(kPreviousSize, previous_size);
 
 	std::string error;
-	if (previous_size == 0 || stored_crc(kSlotPrevious, previous_size) != previous_crc ||
+	if (previous_size == 0 || image_crc(kSlotPrevious, previous_size) != previous_crc ||
 	    !check_image(kSlotPrevious, previous_size, error)) {
 		LOG_ERR("no previous image to fall back to: %s", error.c_str());
 		return false;
@@ -347,9 +554,8 @@ bool fall_back(const std::string &reason)
 	 * fallback; the unconfirmed record stays until the fallback is queued. */
 	save_string(kRollbackError, "rolled back: " + reason);
 	save(kRollbackDeployment, deployment);
-	int err = particle_dct::queue_update(kSlotPrevious, previous_size);
-	if (err && !queued(kSlotPrevious, previous_size)) {
-		LOG_ERR("cannot queue the previous image (%d)", err);
+	if (!queue_image(kSlotPrevious, previous_size, false, error)) {
+		LOG_ERR("cannot queue the previous image: %s", error.c_str());
 		forget({kRollbackDeployment, kRollbackError});
 		return false;
 	}
@@ -694,18 +900,17 @@ bool AtomOTA::installStaged(const StagedUpdate &staged, std::string &error)
 		return false;
 	}
 	save(kUnconfirmedBoots, (uint8_t)0);
-	save(kUnconfirmedCrc, stored_crc(kSlotNew, staged.sizeBytes));
+	save(kUnconfirmedCrc, image_crc(kSlotNew, staged.sizeBytes));
 	save(kPreviousCrc, running_crc());
 	save(kPreviousSize, running_size());
 	save(kUnconfirmedDeployment, staged.deploymentId);
 
-	int err = particle_dct::queue_update(kSlotNew, staged.sizeBytes);
-	if (err && !queued(kSlotNew, staged.sizeBytes)) {
+	/* Before queueing: the installer does not return when it succeeds. */
+	clearStaged();
+	if (!queue_image(kSlotNew, staged.sizeBytes, true, error)) {
 		forget_unconfirmed();
-		error = "cannot queue the update with the bootloader (" + std::to_string(err) + ")";
 		return false;
 	}
-	clearStaged();
 	return true;
 }
 
@@ -800,6 +1005,13 @@ using namespace atom;
  * before the sketch. */
 extern "C" void atom_ota_boot(void)
 {
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
+	/* Booting this far confirms a test swap; Atom's checks take over. */
+	if (!boot_is_img_confirmed()) {
+		int err = boot_write_img_confirmed();
+		LOG_INF("confirmed the new image with MCUboot (%d)", err);
+	}
+#endif
 	int64_t deployment = 0;
 	if (!load(kUnconfirmedDeployment, deployment)) {
 		return;
@@ -833,14 +1045,24 @@ extern "C" void atom_ota_boot(void)
 		/* A fallback cut short after it was queued. */
 		save(kLastRolledBack, reported);
 	} else if (running == previous) {
-		LOG_ERR("the bootloader did not install deployment %lld", (long long)deployment);
-		save_rollback_report(deployment, "the bootloader did not install the new image");
+		LOG_ERR("%s (deployment %lld)", kNotInstalled, (long long)deployment);
+		save_rollback_report(deployment, kNotInstalled);
 	}
 	forget_unconfirmed();
 }
 
 static int cmd_ota(const struct shell *sh, size_t argc, char **argv)
 {
+#ifdef CONFIG_BOOTLOADER_MCUBOOT
+	static const char *const kSwap[] = {"?", "none", "test", "permanent", "revert"};
+	const int swap = mcuboot_swap_type();
+	shell_print(sh, "MCUboot: next swap %s, running image %s",
+		    swap >= 1 && swap <= 4 ? kSwap[swap] : kSwap[0],
+		    boot_is_img_confirmed() ? "confirmed" : "unconfirmed");
+	shell_print(sh, "running: %u bytes, crc %08x", running_size(), running_crc());
+	const uint32_t length = slot_length(kSlotNew);
+	shell_print(sh, "update slot: %u bytes, crc %08x", length, image_crc(kSlotNew, length));
+#else
 	uint32_t block_size = 0, block_count = 0, version = 0;
 	int err = particle_dct::superblock(&block_size, &block_count, &version);
 	if (err) {
@@ -862,7 +1084,8 @@ static int cmd_ota(const struct shell *sh, size_t argc, char **argv)
 		}
 	}
 	shell_print(sh, "running: %u bytes, crc %08x", running_size(), running_crc());
-	shell_print(sh, "previous slot: crc %08x", stored_crc(kSlotPrevious, running_size()));
+	shell_print(sh, "previous slot: crc %08x", image_crc(kSlotPrevious, running_size()));
+#endif
 
 	StagedUpdate staged;
 	if (AtomOTA::loadStaged(staged)) {

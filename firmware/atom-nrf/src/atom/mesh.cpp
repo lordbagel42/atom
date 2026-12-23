@@ -11,6 +11,10 @@
  * and someone asked for it. Anyone with the network key can answer Atom
  * Connect discovery and collect node tokens, so it is shown only on this
  * USB console.
+ *
+ * `atom mesh dataset <hex>` joins a network someone else runs, such as Home
+ * Assistant's, from its whole operational dataset. A gateway does this to
+ * reach Xenons that a Matter home app paired onto that network.
  */
 
 #include <string>
@@ -19,6 +23,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/reboot.h>
+#include <zephyr/sys/util.h>
 
 #include <openthread.h>
 #include <openthread/commissioner.h>
@@ -217,6 +222,34 @@ static int cmd_join(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_dataset(const struct shell *sh, size_t argc, char **argv)
+{
+	otOperationalDatasetTlvs tlvs = {};
+	otInstance *ot = openthread_get_default_instance();
+
+	tlvs.mLength = hex2bin(argv[1], strlen(argv[1]), tlvs.mTlvs, sizeof(tlvs.mTlvs));
+	if (tlvs.mLength == 0) {
+		shell_error(sh, "the dataset is the hex string Home Assistant shows for its Thread network");
+		return -EINVAL;
+	}
+
+	openthread_mutex_lock();
+	otThreadSetEnabled(ot, false);
+	otError err = otDatasetSetActiveTlvs(ot, &tlvs);
+	if (err == OT_ERROR_NONE) {
+		otIp6SetEnabled(ot, true);
+		err = otThreadSetEnabled(ot, true);
+	}
+	openthread_mutex_unlock();
+
+	if (err != OT_ERROR_NONE) {
+		shell_error(sh, "could not use that dataset (%d)", err);
+		return -EIO;
+	}
+	shell_print(sh, "joining that network; `ot state` shows child or router once attached");
+	return 0;
+}
+
 #if defined(CONFIG_OPENTHREAD_COMMISSIONER)
 static int cmd_adopt(const struct shell *sh, size_t argc, char **argv)
 {
@@ -261,6 +294,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(mesh_cmds,
 	SHELL_CMD(key, NULL, "Show this network's key (run on the gateway)", cmd_key),
 	SHELL_CMD_ARG(join, NULL, "Join the gateway's network: atom mesh join <key>", cmd_join, 2,
 		      0),
+	SHELL_CMD_ARG(dataset, NULL,
+		      "Join another network, such as Home Assistant's: atom mesh dataset <hex>",
+		      cmd_dataset, 2, 0),
 #if defined(CONFIG_OPENTHREAD_COMMISSIONER)
 	SHELL_CMD_ARG(adopt, NULL, "Let new boards join this network: atom mesh adopt [seconds]",
 		      cmd_adopt, 1, 1),

@@ -1,0 +1,5 @@
+# The Particle module header, for building MCUboot as a Particle application
+# (mcuboot/test.overlay): EXTRA_ZEPHYR_MODULES=<this directory>.
+name: atom-particle-header
+build:
+  cmake: .
