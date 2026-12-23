@@ -10,9 +10,9 @@ services:
       PORT: "3001"
       INGEST_PORT: "14318"
       AMP_DEPLOYMENT_DATA_DIRECTORY: /data
-      ERROR_WEBHOOK_URL: ${ERROR_WEBHOOK_URL:-}
-      NOTICE_WEBHOOK_URL: ${NOTICE_WEBHOOK_URL:-}
-      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      ERROR_WEBHOOK_URL: ${OBSERVE_ERROR_WEBHOOK_URL:-}
+      NOTICE_WEBHOOK_URL: ${OBSERVE_NOTICE_WEBHOOK_URL:-}
+      WEBHOOK_SECRET: ${OBSERVE_WEBHOOK_SECRET:-}
     volumes:
       - data:/data
     # The other two share this container's network, so their ports are published here.
@@ -30,7 +30,7 @@ services:
     environment:
       PORT: "3002"
       OBSERVE_INGEST_PORT: "14318"
-      OTEL_TOKEN: ${OTEL_TOKEN:?}
+      OTEL_TOKEN: ${OTEL_COLLECTOR_TOKEN:?}
 
   mcp:
     build:
