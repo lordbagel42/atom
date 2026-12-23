@@ -9,11 +9,12 @@ import { dbPath, prune, saveLogs, savePoints, saveSpans, transaction } from "./s
 
 /**
  * Observe: stores Atom's telemetry (the server and every device) in SQLite and serves the page that shows it.
- * - PORT (the deployment's, behind the Box's private URL): the page and its /api.
- * - INGEST_PORT on 127.0.0.1: OTLP/HTTP JSON from the collector, which has already checked the sender's token.
+ * - PORT (the deployment's, behind Cloudflare Access): the page and its /api.
+ * - INGEST_PORT on INGEST_HOST: OTLP/HTTP JSON from the collector, which has already checked the sender's token.
  */
 const port = Number(process.env.PORT ?? 3002);
 const ingestPort = Number(process.env.INGEST_PORT ?? 14318);
+const ingestHost = process.env.INGEST_HOST ?? "127.0.0.1";
 const page = join(import.meta.dirname, "..", "dist", "index.html");
 
 const readBody = async (req: IncomingMessage) => {
@@ -142,8 +143,8 @@ createServer(
 	}),
 ).listen(port, "0.0.0.0", () => console.log(`observe listening on :${port}`));
 
-createServer(handle(ingest)).listen(ingestPort, "127.0.0.1", () =>
-	console.log(`OTLP ingest listening on 127.0.0.1:${ingestPort}`),
+createServer(handle(ingest)).listen(ingestPort, ingestHost, () =>
+	console.log(`OTLP ingest listening on ${ingestHost}:${ingestPort}`),
 );
 
 startReporting();

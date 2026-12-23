@@ -1,14 +1,14 @@
 # Observe
 
-Observe keeps Atom's traces, logs and metrics in SQLite and shows them on a page: the Go server's requests, queries, jobs and log lines, and every device's spans, logs and sensor channels. It is the `atom-observe` deployment on the Amp Box `raygen/toolbox`, at https://atom-observe--raygen.onamp.dev, which only the Box's owner can open. The collector (`collector/`, the public `atom-otel` deployment) checks the senders' token and passes everything here.
+Observe keeps Atom's traces, logs and metrics in SQLite and shows them on a page: the Go server's requests, queries, jobs and log lines, and every device's spans, logs and sensor channels. It runs in raygen's homelab toolbox (LXC 224, `lxcs/toolbox` in pulumi-homelab), at https://observe.raygen.dev, which Cloudflare Access opens only for raygen. The collector (`collector/`, https://otel.raygen.dev) checks the senders' token and passes everything here.
 
-- `server/main.ts` serves the page (`dist/`, built from `src/` with Svelte and ui-sdk) and its JSON API on `PORT`, and takes OTLP/HTTP JSON from the collector on `127.0.0.1:14318`.
+- `server/main.ts` serves the page (`dist/`, built from `src/` with Svelte and ui-sdk) and its JSON API on `PORT`, and takes OTLP/HTTP JSON from the collector on port 14318, which only the Compose network reaches.
 - `server/store.ts` holds the schema and the retention: 30 days of spans and logs and 14 of metrics.
-- `server/errors.ts` groups errors. When the optional `ERROR_WEBHOOK_URL` deployment secret is set, it also posts new groups there. When `NOTICE_WEBHOOK_URL` and `WEBHOOK_SECRET` are set, it also sends new and regressed groups there as signed `error_group.created` and `error_group.regressed` notices in Atom's webhook format, which is how b hears about them.
-- `gateway/` is the Observe MCP server for agents such as b, a separate public deployment that checks `OBSERVE_MCP_TOKEN` and calls this API.
+- `server/errors.ts` groups errors. When the optional `ERROR_WEBHOOK_URL` secret is set, it also posts new groups there. When `NOTICE_WEBHOOK_URL` and `WEBHOOK_SECRET` are set, it also sends new and regressed groups there as signed `error_group.created` and `error_group.regressed` notices in Atom's webhook format, which is how b hears about them.
+- `gateway/` is the Observe MCP server for agents such as b, a separate public app (https://observe-mcp.raygen.dev/mcp) that checks `OBSERVE_MCP_TOKEN` and calls this API.
 - `q.ts` is the command line for threads.
 
-Deploy it with `amp boxes deploy observe` from a pushed branch. Its data, `telemetry.sqlite` in `$AMP_DEPLOYMENT_DATA_DIRECTORY`, survives redeploys. Before using ui-sdk in `src/`, read `node_modules/@ui-sdk/svelte/docs/llms.txt`.
+ServerOS deploys `compose.yaml` as the app `atom-observe` on the machine `toolbox`, on every push to `main`. The data, `telemetry.sqlite`, is in the volume `serveros-atom-observe_data`, which survives redeploys. The secrets in `compose.yaml` have the same names in Infisical (pulumi-homelab, `/toolbox`). Before using ui-sdk in `src/`, read `node_modules/@ui-sdk/svelte/docs/llms.txt`.
 
 ## Where the data comes from
 
@@ -17,8 +17,10 @@ Deploy it with `amp boxes deploy observe` from a pushed branch. Its data, `telem
 
 ## Querying from a thread
 
+The host is reachable on the LAN and over NetBird. Elsewhere, use the MCP server's `query_sql`.
+
 ```sh
-q() { amp boxes exec raygen/toolbox --deployment atom-observe --as-app -- node q.ts "$@"; }
+q() { ssh -i ~/.ssh/proxmox-pulumi root@192.168.0.224 "docker exec serveros-atom-observe-observe-1 node q.ts $(printf '%q ' "$@")"; }
 q help
 q ops --since 6h                    # every operation: count, errors, p50/p95/p99/max, by total time
 q op "POST /api/v1/devices/{device}/functions/{name}" --since 1d
@@ -31,7 +33,7 @@ q sql "SELECT time, severity, body, trace_id FROM logs WHERE severity_number >= 
 q sql "SELECT time, value FROM metrics WHERE name = 'sys.heap_free' AND attributes->>'$.\"device.uid\"' = 'dev_...' AND time > :since ORDER BY time"
 ```
 
-`q sql` is read-only SQLite. `:since` (now minus `--since`, default 1h) and `:now` are bound when the query names them. Times are milliseconds since the epoch and durations milliseconds; columns named `start`, `time`, `at`, `first_seen` or `last_seen` print as ISO times. Each command runs for at most 60 seconds, so narrow the time range when one times out. The page's Query tab runs the same SQL.
+`q sql` is read-only SQLite. `:since` (now minus `--since`, default 1h) and `:now` are bound when the query names them. Times are milliseconds since the epoch and durations milliseconds; columns named `start`, `time`, `at`, `first_seen` or `last_seen` print as ISO times. The page's Query tab runs the same SQL.
 
 ## Tables
 

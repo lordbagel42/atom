@@ -1,0 +1,49 @@
+# Observe, its collector and its MCP server. ServerOS deploys this on every push to main; see AGENTS.md.
+services:
+  observe:
+    build:
+      context: .
+      target: observe
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      # The collector sends here over the Compose network. It is not published.
+      INGEST_HOST: 0.0.0.0
+      INGEST_PORT: "14318"
+      AMP_DEPLOYMENT_DATA_DIRECTORY: /data
+      ERROR_WEBHOOK_URL: ${OBSERVE_ERROR_WEBHOOK_URL:-}
+      NOTICE_WEBHOOK_URL: ${OBSERVE_NOTICE_WEBHOOK_URL:-}
+      WEBHOOK_SECRET: ${OBSERVE_WEBHOOK_SECRET:-}
+    volumes:
+      - data:/data
+    ports:
+      - "3001:3001"
+
+  collector:
+    build:
+      context: .
+      target: collector
+    restart: unless-stopped
+    environment:
+      PORT: "3002"
+      OBSERVE_INGEST: observe:14318
+      OTEL_TOKEN: ${OTEL_COLLECTOR_TOKEN:?}
+    ports:
+      - "3002:3002"
+
+  mcp:
+    build:
+      context: .
+      target: mcp
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3004"
+      OBSERVE_URL: http://observe:3001
+      OBSERVE_MCP_TOKEN: ${OBSERVE_MCP_TOKEN:?}
+    ports:
+      - "3004:3004"
+
+volumes:
+  data:
