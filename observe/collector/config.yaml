@@ -1,5 +1,5 @@
 # The OpenTelemetry Collector for Atom. It takes OTLP over HTTP on the deployment's port, with the bearer token in
-# OTEL_TOKEN, and passes every trace, metric and log record on to observe, the app on the same host that
+# OTEL_TOKEN, and passes every trace, metric and log record on to observe, the service beside it in compose.yaml that
 # stores them and shows them.
 extensions:
   bearertokenauth:
@@ -24,7 +24,7 @@ processors:
 
 exporters:
   otlp_http/observe:
-    endpoint: http://127.0.0.1:${env:OBSERVE_INGEST_PORT}
+    endpoint: http://${env:OBSERVE_INGEST}
     encoding: json
     compression: none
 
